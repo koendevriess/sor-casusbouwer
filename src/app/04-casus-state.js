@@ -1,9 +1,9 @@
 /* ---------- state ---------- */
 const LS_KEY='sor-casusbouwer-v1';
 //#if amsterdam
-const CITY={id:'amsterdam',naam:'Amsterdam',boats:true,marifoon:true,toel:false,assets:'../',algBez:['Grachtenpanden','Woonboten','Fietsen'],bez3:true};
+const CITY={id:'amsterdam',naam:'Amsterdam',boats:true,marifoon:true,toel:false,assets:'../',algBez:['Grachtenpanden','Woonboten','Fietsen'],bh:true,bez3:true};
 //#elif portaal
-const CITY={id:'amsterdam',naam:'Amsterdam',boats:true,marifoon:true,toel:false,assets:'',algBez:['Grachtenpanden','Woonboten','Fietsen'],bez3:true};
+const CITY={id:'amsterdam',naam:'Amsterdam',boats:true,marifoon:true,toel:false,assets:'',algBez:['Grachtenpanden','Woonboten','Fietsen'],bh:true,bez3:true};
 //#elif groningen
 const CITY={id:'groningen',naam:'Groningen',boats:false,marifoon:false,toel:true,assets:'../',algBez:[],bh:true,bez3:false};
 //#elif utrecht

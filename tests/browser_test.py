@@ -297,7 +297,36 @@ async def paginas(pw):
         nep = Nep(tabellen={'instellingen': []}); b, ctx, pg = await open_pagina(pw, nep, pad, wacht=2000)
         ok(await pg.locator('#loginForm').count() == 1 and not pg.fouten, f'pagina {pad} laadt zonder fouten', pg.fouten[:2]); await b.close()
 
-SCENARIOS = [inlog_privacy, kandidaat, geslaagd, staff, staff_zonder_022, staff_telefoon, ai, leermeester, paginas]
+async def brughoogtes(pw):
+    """Amsterdam (startpagina en /amsterdam/): streefpeil en doorvaarthoogte per brug invullen is verplicht."""
+    me, t = staf_tabellen()
+    for pad in ('/', '/amsterdam/'):
+        nep = Nep(me, t); b, ctx, pg = await open_pagina(pw, nep, pad)
+        await pg.click('#snav [data-top="hulp"]'); await pg.wait_for_timeout(400)
+        await pg.click('#dash [data-top="example-view"]'); await pg.wait_for_timeout(2500)
+        await pg.evaluate("()=>{const b=document.querySelector('#steps [data-step=\"bruggen\"]');if(b)b.click()}"); await pg.wait_for_timeout(800)
+        p = await pg.inner_text('#panel'); n = await pg.locator('#panel input.bhin').count()
+        nb = await pg.evaluate("window.__casus.route().bridges.length")
+        ok('Streefpeil' in p and 'Doorvaart' in p and nb > 0 and n == 2 * nb, f'{pad}: bij elke brug staan velden voor streefpeil en doorvaarthoogte ({nb} bruggen)', (nb, n))
+        chk = await pg.evaluate("window.__casus.checks().filter(c=>c.step==='bruggen').map(c=>[c.ok,c.t||c.label||c.text||''])")
+        ok(any((not c[0]) and 'streefpeil' in str(c[1]) for c in chk), f'{pad}: controle meldt bruggen zonder brughoogte', chk)
+        ok(await pg.locator('#panel input.bhin[readonly]').count() == n, f'{pad}: in de voorbeeldcasus zijn de velden alleen-lezen')
+        vb = await pg.evaluate("(()=>{const s=JSON.parse(JSON.stringify(window.__casus.state()));delete s.ui;s.isVoorbeeld=false;return s})()")
+        ok(not pg.fouten, f'{pad}: voorbeeldcasus zonder JavaScript-fouten', pg.fouten[:2]); await b.close()
+        # kandidaat met dezelfde route vult zelf een brug in
+        k = lid('k1', 'Voorbeeld Kandidaat', 'kandidaat', uid=UID_K)
+        nep = Nep(k, {'leden': [k], 'casussen': [{'kandidaat_id': 'k1', 'casus': vb, 'voortgang': 50, 'rev': 'x', 'bijgewerkt': '2026-11-01T10:00:00Z'}], 'instellingen': [dict(x) for x in INST_UIT]})
+        b, ctx, pg = await open_pagina(pw, nep, pad)
+        await pg.evaluate("()=>{const b=document.querySelector('[data-top=\"casus\"],[data-lt=\"casus\"],#leer [data-leer=\"casus\"]');if(b)b.click()}"); await pg.wait_for_timeout(2500)
+        if await pg.locator('#steps').count() == 0 or not await pg.locator('#steps').is_visible():
+            await pg.evaluate("()=>{const b=[...document.querySelectorAll('#leer button,#leer a')].find(x=>/casus/i.test(x.textContent));if(b)b.click()}"); await pg.wait_for_timeout(2500)
+        await pg.evaluate("()=>{const b=document.querySelector('#steps [data-step=\"bruggen\"]');if(b)b.click()}"); await pg.wait_for_timeout(800)
+        await pg.locator('#panel input.bhin').first.fill('-0,40'); await pg.keyboard.press('Tab'); await pg.wait_for_timeout(300)
+        v = await pg.evaluate("Object.values(window.__casus.state().brughoogtes)[0]")
+        ok(v and v.get('peil') == -0.4, f'{pad}: kandidaat vult streefpeil in en het wordt bewaard', v)
+        ok(not pg.fouten, f'{pad}: brughoogtes zonder JavaScript-fouten', pg.fouten[:2]); await b.close()
+
+SCENARIOS = [inlog_privacy, brughoogtes, kandidaat, geslaagd, staff, staff_zonder_022, staff_telefoon, ai, leermeester, paginas]
 
 async def main():
     kies = sys.argv[1:]
