@@ -1,7 +1,7 @@
 /* ---------- instellingen (alleen medewerkers): privacyverklaring, AI, opslag en back-up ----------
    Alles op deze pagina staat in de tabel instellingen (database-update 022). Zo kan een medewerker
    de privacyverklaring publiceren en AI-conceptfeedback aan- of uitzetten zonder de code aan te passen. */
-APP.inst={privacy:{},ai:{},opslag:{}};APP.instDb=null;APP.instX={};
+APP.inst={privacy:{},ai:{},opslag:{},vrijstelling:{},mail:{},herinnering:{},cbr:{}};APP.instDb=null;APP.instX={};
 const PV_VELDEN=[['datum','Versiedatum','date',''],['adres','Adres van Flagship Academy','text','Straat 1, 1000 AA Amsterdam'],['kvk','KvK-nummer','text','12345678'],['email','E-mailadres voor vragen over gegevens','email','privacy@voorbeeld.nl'],['hosting','Hostingpartij van de website','text','bijvoorbeeld GitHub of Flagship'],['maildienst','Maildienst voor feedback-mails','text','bijvoorbeeld Microsoft 365'],['termijn','Bewaartermijn na de opleiding','text','bijvoorbeeld 12 maanden']];
 const pvCompleet=()=>PV_VELDEN.every(v=>String((APP.inst.privacy||{})[v[0]]||'').trim());
 function privacyLive(){return!!(APP.instDb&&APP.inst.privacy&&APP.inst.privacy.gepubliceerd&&pvCompleet())}
@@ -10,7 +10,7 @@ const PV_KNOP='<button type="button" class="linkbtn" data-lact="privacy">Privacy
 function pvLinkZet(){$$('.pvslot').forEach(el=>{el.innerHTML=privacyLive()?' '+PV_KNOP:''})}
 async function instLoad(){if(!APP.sb)return;const {data,error}=await APP.sb.from('instellingen').select('sleutel,waarde');
   if(error){if(dbOntbreekt(error))APP.instDb=false;return}
-  APP.instDb=true;const o={privacy:{},ai:{},opslag:{}};(data||[]).forEach(r=>{if(o[r.sleutel])o[r.sleutel]=r.waarde||{}});APP.inst=o;pvLinkZet()}
+  APP.instDb=true;const o={privacy:{},ai:{},opslag:{},vrijstelling:{},mail:{},herinnering:{},cbr:{}};(data||[]).forEach(r=>{if(o[r.sleutel])o[r.sleutel]=r.waarde||{}});APP.inst=o;pvLinkZet()}
 async function instSave(sleutel,waarde){const {error}=await APP.sb.from('instellingen').upsert({sleutel,waarde,bijgewerkt:new Date().toISOString(),bijgewerkt_door:APP.uid});
   if(error){toast('Opslaan is mislukt: '+(error.message||''),true);return false}APP.inst[sleutel]=waarde;return true}
 const fmtMB=b=>{b=+b||0;return b>=1048576?(b/1048576).toFixed(b>=10485760?0:1).replace('.',',')+' MB':Math.max(b?1:0,Math.round(b/1024))+' kB'};
@@ -60,6 +60,7 @@ function renderInstellingen(){const el=$('#dash');const p=APP.inst.privacy||{},a
       '<div class="row instrow"><button type="submit" class="btn">Termijn opslaan</button><button type="button" class="btn danger" data-inst="opruimen"'+(o.weg_fotos+o.weg_cbr?'':' disabled')+'>Nu opruimen</button></div></form>'+
       '<p class="note">'+(o.weg_fotos+o.weg_cbr?'Nu op te ruimen: '+o.weg_fotos+' foto’s en '+o.weg_cbr+' CBR-bevestiging'+(o.weg_cbr===1?'':'en')+' van '+o.weg_kandidaten+' kandida'+(o.weg_kandidaten===1?'at':'ten')+' ('+fmtMB(o.weg_bytes)+').':'Er valt nu niets op te ruimen.')+' Opruimen wist alleen foto’s en CBR-bevestigingen van kandidaten die langer dan '+mnd+' maanden geleden zijn geslaagd. De casus zelf, de feedback en het account blijven staan.</p>'}
   h+='</section>';
+  h+=vrijInstSectie();
   /* back-up */
   h+='<section class="lsec" id="instBackup"><div class="lsec-h"><h2>Back-up</h2></div><p class="note">Download alle gegevens uit de database als één bestand: kandidaten, casussen, foto’s, feedback, theorie, groepen en instellingen. Bewaar het bestand op een veilige plek; er staan persoonsgegevens in. Wachtwoorden zitten er niet in.</p>'+
     '<div class="row instrow"><button type="button" class="btn primary" data-inst="backup">Back-up downloaden</button><span class="note" id="instBackupStatus" role="status"></span></div></section>';

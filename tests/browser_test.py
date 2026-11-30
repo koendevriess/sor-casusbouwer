@@ -39,8 +39,9 @@ PRIVACY_VOL = {'gepubliceerd': True, 'datum': '2026-11-11', 'adres': 'Teststraat
 
 class Nep:
     """Nagebootste Supabase: tabellen in het geheugen, eenvoudige filters (kolom=eq.waarde), en een logboek van schrijfacties."""
-    def __init__(self, wie=None, tabellen=None, ontbreekt=(), rpc=None, functies=None):
+    def __init__(self, wie=None, tabellen=None, ontbreekt=(), rpc=None, functies=None, kolom_mist=()):
         self.wie = wie; self.t = tabellen or {}; self.ontbreekt = set(ontbreekt); self.rpc = rpc or {}; self.functies = functies or {}
+        self.kolom_mist = set(kolom_mist)   # kolommen die nog niet bestaan (database zonder een update)
         self.schrijf = []; self.rpcs = []; self.fn = []
         self.user, self.sessie = sessie(wie['user_id']) if wie else (None, None)
 
@@ -57,12 +58,17 @@ class Nep:
             status, antw = f(body); return await route.fulfill(status=status, json=antw)
         if pad.startswith('/rest/v1/rpc/'):
             naam = pad.split('/')[-1]; body = json.loads(req.post_data or '{}'); self.rpcs.append((naam, body))
-            f = self.rpc.get(naam); return await route.fulfill(json=f(body) if f else None)
+            f = self.rpc.get(naam); res = f(body) if f else None
+            if isinstance(res, tuple): return await route.fulfill(status=res[0], json=res[1])
+            return await route.fulfill(json=res)
         if pad.startswith('/rest/v1/'):
             tabel = pad.split('/')[-1]
             if tabel in self.ontbreekt:
                 return await route.fulfill(status=404, json={'code': 'PGRST205', 'message': f"Could not find the table 'public.{tabel}' in the schema cache"})
             rijen = self.t.setdefault(tabel, [])
+            mist = [k for k in self.kolom_mist if re.search(r'\b' + k + r'\b', q.get('select', ''))]
+            if req.method == 'GET' and mist:
+                return await route.fulfill(status=400, json={'code': '42703', 'message': f'column {tabel}.{mist[0]} does not exist'})
             if req.method == 'GET':
                 r = [x for x in rijen if all(str(x.get(k)) == v[3:] for k, v in q.items() if v.startswith('eq.') and k in x)]
                 if 'range' in req.headers:
@@ -351,7 +357,144 @@ async def manoeuvres(pw):
     ok('Achteruit door een brug' not in tekst and 'oude tekst' not in tekst and 'Keren op nauw vaarwater' in tekst, 'PDF: geen achteruit door een brug')
     ok(not pg.fouten, 'manoeuvres: geen JavaScript-fouten', pg.fouten[:2]); await b.close()
 
-SCENARIOS = [inlog_privacy, brughoogtes, manoeuvres, kandidaat, geslaagd, staff, staff_zonder_022, staff_telefoon, ai, leermeester, paginas]
+
+# ---------------------------------------------------------------- update 023: versies, feedbackbibliotheek, overzicht, vrijstelling
+VERSIE_1 = {'kandidaat_id': 'k1', 'nummer': 1, 'aanleiding': 'inlevering', 'voortgang': 60, 'gemaakt': '2026-10-20T10:00:00Z', 'gemaakt_door': None,
+            'casus': {'opstap': 'Seapalace', 'schip': {'naam': 'Oude boot'}}, 'feedback': {'route': {'status': 'aanpassen', 'tekst': 'Route te kort, maak hem langer.'}}}
+BLOKKEN = [{'id': 'b1', 'stap': 'route', 'titel': 'Route te kort', 'tekst': 'Maak je route minstens 30 minuten.', 'gebied': None, 'als_controle': True, 'actief': True, 'gebruikt': 3},
+           {'id': 'b2', 'stap': 'route', 'titel': 'Alleen Groningen', 'tekst': 'Tekst voor Groningen.', 'gebied': 'groningen', 'als_controle': False, 'actief': True, 'gebruikt': 0},
+           {'id': 'b3', 'stap': 'bruggen', 'titel': 'Oude tip', 'tekst': 'Staat uit.', 'gebied': None, 'als_controle': True, 'actief': False, 'gebruikt': 0}]
+STAP_STATUS = {'kandidaat': 'done', 'route': 'part', 'bruggen': 'todo', 'aandacht': 'done', 'borden': 'todo', 'manoeuvres': 'todo', 'marifoon': 'todo', 'teksten': 'todo', 'veiligheid': 'todo', 'milieu': 'todo'}
+
+def staf_tabellen_023():
+    me, t = staf_tabellen()
+    for x in t['leden']: x.setdefault('werkvorm', None); x.setdefault('vrij_stappen', {})
+    k1 = next(x for x in t['leden'] if x['id'] == 'k1'); k1['casussen'] = [{'voortgang': 80, 'bijgewerkt': '2026-11-01T10:00:00Z', 'stap_status': dict(STAP_STATUS)}]
+    k2 = next(x for x in t['leden'] if x['id'] == 'k2'); k2.update(werkvorm='zzp', examen_op='2027-02-01', vrij_geupload_op='2026-11-10')
+    t['casus_versies'] = [dict(VERSIE_1)]; t['feedback_blokken'] = [dict(x) for x in BLOKKEN]
+    t['feedback_blok_gebruik'] = [{'blok_id': 'b1', 'ronde': 1, 'op': '2026-10-21T10:00:00Z'}, {'blok_id': 'b1', 'ronde': 1, 'op': '2026-10-22T10:00:00Z'}, {'blok_id': 'b1', 'ronde': 2, 'op': '2026-10-28T10:00:00Z'}]
+    return me, t
+
+async def dossier(pw):
+    me, t = staf_tabellen_023()
+    nep = Nep(me, t, rpc={'versie_vastleggen': lambda b: 2, 'feedback_blok_gebruikt': lambda b: None, 'opslag_overzicht': lambda b: OPSLAG})
+    b, ctx, pg = await open_pagina(pw, nep, '/amsterdam/'); d = await pg.inner_text('#dash')
+    # 3. overzicht: statusvlakken, versie en klaar voor controle
+    ok(await pg.locator('#dash .stapvl').count() == 1 and await pg.locator('#dash .stapvl .sv.done').count() == 2 and await pg.locator('#dash .stapvl .sv.part').count() == 1, 'overzicht: statusvlak per stap (af, deels, leeg)')
+    ok('Versie 1' in d and 'Klaar voor controle' in d, 'overzicht: huidige versie en markering klaar voor controle', d[:300])
+    await foto(pg, 'dossier_overzicht')
+    await pg.select_option('#dfStatus', 'controle'); await pg.wait_for_timeout(300); d = await pg.inner_text('#dash')
+    ok('Voorbeeld Amsterdam' in d and 'Voorbeeld Tweede' not in d, 'filter: alleen kandidaten die klaar zijn voor controle')
+    await pg.select_option('#dfStatus', ''); await pg.select_option('#dfGroep', 'geen'); await pg.wait_for_timeout(300); d = await pg.inner_text('#dash')
+    ok('Voorbeeld Amsterdam' not in d and 'Voorbeeld Tweede' in d, 'filter: kandidaten zonder groep')
+    await pg.select_option('#dfGroep', G); await pg.select_option('#dfExam', '7'); await pg.wait_for_timeout(300)
+    ok('Geen kandidaten met deze filters' in await pg.inner_text('#dash'), 'filter: dagen tot examen, met melding als niemand overblijft')
+    await pg.click('[data-dsel-wis]'); await pg.wait_for_timeout(300); d = await pg.inner_text('#dash')
+    ok('Voorbeeld Amsterdam' in d and 'Voorbeeld Tweede' in d, 'filters wissen toont iedereen weer')
+    # 1. versies vergelijken
+    await pg.click('[data-dact="menu"][data-id="k1"]'); await pg.wait_for_timeout(200); await pg.click('#amenu [data-dact="versies"]'); await pg.wait_for_timeout(600)
+    m = await pg.inner_text('#modal')
+    ok('Versies van Voorbeeld Amsterdam' in m and 'Ingeleverd' in m and '60%' in m, 'versies: lijst met versie, aanleiding en voortgang', m[:300])
+    await pg.check('input[name="vsB"][value="nu"]'); await pg.click('[data-vs="vergelijk"]'); await pg.wait_for_timeout(600); u = await pg.inner_text('#vsUit')
+    ok('huidige casus' in u and 'wijziging' in u and 'opstaplocatie' not in u and 'schip' in u, 'versies: vergelijking toont per stap wat is gewijzigd', u[:400])
+    ok('Route te kort, maak hem langer.' in u, 'versies: feedback van die ronde staat bij de stap')
+    await foto(pg, 'dossier_versies')
+    await pg.click('[data-vs="nu"]'); await pg.wait_for_timeout(800)
+    ok(('versie_vastleggen', {'p_kandidaat': 'k1', 'p_aanleiding': 'handmatig'}) in nep.rpcs, 'versies: huidige stand handmatig vastleggen', nep.rpcs[-3:])
+    await pg.keyboard.press('Escape'); await pg.wait_for_timeout(300)
+    if await pg.locator('#modal:visible').count(): await pg.click('#modalYes'); await pg.wait_for_timeout(300)
+    # 2. feedbackbibliotheek in het feedbackscherm
+    await pg.click('[data-dact="open"][data-id="k1"]'); await pg.wait_for_timeout(2500)
+    await pg.evaluate("()=>{const b=document.querySelector('#steps [data-step=\"route\"]');if(b)b.click()}"); await pg.wait_for_timeout(600)
+    opts = await pg.locator('select[data-fbb="route"] option').all_inner_texts()
+    ok(opts[1:] == ['Route te kort'], 'feedback: keuzelijst met standaardfeedback van deze stap en dit vaargebied', opts)
+    ok(await pg.locator('[data-fbb-bewaar="route"]').count() == 1, 'feedback: knop om eigen tekst als standaardfeedback te bewaren')
+    await pg.select_option('select[data-fbb="route"]', 'b1'); await pg.wait_for_timeout(600)
+    ok('Maak je route minstens 30 minuten.' in await pg.input_value('textarea[data-fb="route"]'), 'feedback: gekozen tekst staat in het feedbackveld, aan te passen')
+    ok(('feedback_blok_gebruikt', {'p_blok': 'b1', 'p_kandidaat': 'k1'}) in nep.rpcs, 'feedback: gebruik van het blok wordt geregistreerd', nep.rpcs[-3:])
+    ok(any(m_ == 'PATCH' and tb == 'casussen' and 'stap_status' in (bd or {}) for m_, tb, bd, q in nep.schrijf), 'openen: status per stap wordt bijgewerkt')
+    await foto(pg, 'dossier_feedback')
+    ok(not pg.fouten, 'dossier: geen JavaScript-fouten', pg.fouten[:2]); await b.close()
+    # beheerscherm en instellingen
+    b, ctx, pg = await open_pagina(pw, nep, '/amsterdam/')
+    await pg.click('#snav [data-top="hulp"]'); await pg.wait_for_timeout(300); await pg.click('#dash [data-top="feedbackbib"]'); await pg.wait_for_timeout(1000); d = await pg.inner_text('#dash')
+    ok('Feedbackbibliotheek' in d and 'Komt het vaakst terug' in d and '3× gebruikt' in d and 'na inlevering 1: 2' in d, 'bibliotheek: wat het vaakst terugkomt, per ronde', d[:500])
+    await foto(pg, 'dossier_bibliotheek')
+    await pg.click('[data-fbbact="nieuw"]'); await pg.wait_for_timeout(300)
+    await pg.select_option('#fbbStap', 'bruggen'); await pg.fill('#fbbTitel', 'Streefpeil ontbreekt'); await pg.fill('#fbbTekst', 'Vul bij elke brug het streefpeil in.'); await pg.check('#fbbControle')
+    await pg.click('#modalYes'); await pg.wait_for_timeout(600)
+    w = next((x[2] for x in nep.schrijf if x[0] == 'POST' and x[1] == 'feedback_blokken'), None)
+    ok(w and w['stap'] == 'bruggen' and w['titel'] == 'Streefpeil ontbreekt' and w['als_controle'] is True, 'bibliotheek: nieuw blok toevoegen', w)
+    await pg.click('[data-fbbact="actief"][data-id="b1"]'); await pg.wait_for_timeout(500)
+    ok(any(x[0] == 'PATCH' and x[1] == 'feedback_blokken' and x[2].get('actief') is False for x in nep.schrijf), 'bibliotheek: blok uitzetten')
+    await pg.click('#snav [data-top="instellingen"]'); await pg.wait_for_timeout(1000)
+    await pg.fill('#vr_sab_aangevraagd_video', 'https://voorbeeld.test/sab-webshop'); await pg.click('#instVrijForm button[type=submit]'); await pg.wait_for_timeout(500)
+    w = next((x[2]['waarde'] for x in reversed(nep.schrijf) if x[1] == 'instellingen' and x[2].get('sleutel') == 'vrijstelling'), None)
+    ok(w == {'sab_aangevraagd': {'video': 'https://voorbeeld.test/sab-webshop'}}, 'instellingen: filmpje per stap van de vrijstellingschecklist', w)
+    # 7. voortgang: wie staat waar
+    await pg.click('#snav [data-top="voortgang"]'); await pg.wait_for_timeout(500); await pg.click('[data-vgtab="vrijstelling"]'); await pg.wait_for_timeout(400); d = await pg.inner_text('#dash')
+    ok('Zzp' in d and 'CBR-bevestiging uploaden' in d and 'Nog niet gekozen' in d, 'voortgang: vrijstelling per kandidaat, met werkvorm en huidige stap', d[d.find('Werkvorm'):][:400])
+    await foto(pg, 'dossier_vrijstelling')
+    ok(not pg.fouten, 'bibliotheek en instellingen: geen JavaScript-fouten', pg.fouten[:2]); await b.close()
+
+async def vrijstelling(pw):
+    exam = time.strftime('%Y-%m-%d', time.localtime(time.time() + 60 * 86400))
+    inst = [dict(x) for x in INST_UIT] + [{'sleutel': 'vrijstelling', 'waarde': {'sab_aangevraagd': {'video': 'https://voorbeeld.test/film', 'voorbeeld': 'http://onveilig.test/x'}}}]
+    me = lid('k1', 'Voorbeeld Kandidaat', 'kandidaat', uid=UID_K, examen_op=exam, werkvorm=None, vrij_stappen={})
+    def zet(b):
+        if b.get('p_werkvorm'): me['werkvorm'] = b['p_werkvorm']
+        if b.get('p_stap'): me['vrij_stappen'] = dict(me['vrij_stappen'], **{b['p_stap']: time.strftime('%Y-%m-%d')}) if b['p_aan'] else {}
+        return [{'werkvorm': me['werkvorm'], 'vrij_stappen': me['vrij_stappen']}]
+    nep = Nep(me, {'leden': [me], 'casussen': [dict(CASUS)], 'instellingen': inst, 'feedback_blokken': []}, rpc={'vrijstelling_zetten': zet})
+    b, ctx, pg = await open_pagina(pw, nep, '/amsterdam/')
+    await pg.click('#leer [data-lact="voortgang"]'); await pg.wait_for_timeout(500)
+    ok(await pg.locator('#vrWerkvorm').count() == 1, 'vrijstelling: kandidaat kiest zijn werkvorm onder Jouw traject')
+    await pg.select_option('#vrWerkvorm', 'zzp'); await pg.wait_for_timeout(600); t = await pg.inner_text('#leer')
+    ok(('vrijstelling_zetten', {'p_werkvorm': 'zzp', 'p_stap': None, 'p_aan': False}) in nep.rpcs, 'vrijstelling: werkvorm opgeslagen', nep.rpcs[-2:])
+    ok('verklaring van opdracht' in t and 'Flagship mailt je' not in t and 'KvK' not in t, 'vrijstelling: alleen de stappen voor zzp', t[t.find('Vrijstelling'):][:500])
+    links = await pg.locator('#leer .vrlinks a').all_inner_texts()
+    ok(links == ['Bekijk het filmpje'], 'vrijstelling: filmpje bij de stap, onveilige link (geen https) wordt niet getoond', links)
+    await pg.click('[data-vrst="bewijs_zzp"][data-aan="1"]'); await pg.wait_for_timeout(600)
+    ok(('vrijstelling_zetten', {'p_werkvorm': None, 'p_stap': 'bewijs_zzp', 'p_aan': True}) in nep.rpcs and await pg.locator('[data-vrst="bewijs_zzp"][data-aan="0"]').count() == 1, 'vrijstelling: stap afvinken en weer ongedaan kunnen maken')
+    await foto(pg, 'vrijstelling_kandidaat')
+    ok(not pg.fouten, 'vrijstelling: geen JavaScript-fouten', pg.fouten[:2]); await b.close()
+    # oude kandidaat: CBR-aanvraag al gedaan, dan tellen de eerdere stappen ook als gedaan
+    me2 = lid('k1', 'Voorbeeld Kandidaat', 'kandidaat', uid=UID_K, examen_op=exam, werkvorm='extern', vrij_stappen={}, vrij_geupload_op='2026-11-01')
+    nep = Nep(me2, {'leden': [me2], 'casussen': [dict(CASUS)], 'instellingen': [dict(x) for x in INST_UIT], 'feedback_blokken': []})
+    b, ctx, pg = await open_pagina(pw, nep, '/amsterdam/')
+    await pg.click('#leer [data-lact="voortgang"]'); await pg.wait_for_timeout(500)
+    n_ok = await pg.locator('#leer .tj-stappen li.ok').count(); n = await pg.locator('#leer .tj-stappen li').count()
+    ok(n == 5 and n_ok == 4, 'vrijstelling: stappen vóór een afgeronde CBR-aanvraag tellen als gedaan', (n_ok, n))
+    ok(not pg.fouten, 'vrijstelling (bestaande kandidaat): geen JavaScript-fouten', pg.fouten[:2]); await b.close()
+
+async def zonder_023(pw):
+    """Database zonder update 023: alles werkt zoals voorheen, de nieuwe onderdelen tonen een melding."""
+    me, t = staf_tabellen()
+    nep = Nep(me, t, ontbreekt=['casus_versies', 'feedback_blokken', 'feedback_blok_gebruik'], kolom_mist=['stap_status', 'werkvorm', 'vrij_stappen'], rpc={'opslag_overzicht': lambda b: OPSLAG})
+    b, ctx, pg = await open_pagina(pw, nep, '/amsterdam/'); d = await pg.inner_text('#dash')
+    ok('Voorbeeld Amsterdam' in d and await pg.locator('#dash .stapvl').count() == 0, 'zonder update 023: kandidatenlijst werkt, zonder statusvlakken')
+    await pg.click('[data-dact="menu"][data-id="k1"]'); await pg.wait_for_timeout(200)
+    ok(await pg.locator('#amenu [data-dact="versies"]').count() == 0, 'zonder update 023: geen knop Versies bekijken'); await pg.click('[data-dact="menu"][data-id="k1"]'); await pg.wait_for_timeout(200)
+    await pg.click('#snav [data-top="hulp"]'); await pg.wait_for_timeout(300); await pg.click('#dash [data-top="feedbackbib"]'); await pg.wait_for_timeout(800)
+    ok('database-update 023' in await pg.inner_text('#dash'), 'zonder update 023: melding op de feedbackbibliotheek')
+    await pg.click('#snav [data-top="voortgang"]'); await pg.wait_for_timeout(500); await pg.click('[data-vgtab="vrijstelling"]'); await pg.wait_for_timeout(400)
+    ok('database-update 023' in await pg.inner_text('#dash'), 'zonder update 023: melding bij Voortgang → Vrijstelling')
+    ok(not pg.fouten, 'zonder update 023 (medewerker): geen JavaScript-fouten', pg.fouten[:2]); await b.close()
+    # kandidaat slaat op: de oude functie bewaar_casus zonder p_status
+    me2 = lid('k1', 'Voorbeeld Kandidaat', 'kandidaat', uid=UID_K, examen_op='2027-03-01')
+    oud = lambda b_: (404, {'code': 'PGRST202', 'message': 'Could not find the function public.bewaar_casus(p_id, p_patch, p_rev, p_status, p_voortgang)'}) if 'p_status' in b_ else 'nieuw'
+    nep = Nep(me2, {'leden': [me2], 'casussen': [dict(CASUS)], 'instellingen': [dict(x) for x in INST_UIT]}, ontbreekt=['feedback_blokken', 'casus_versies'], rpc={'bewaar_casus': oud})
+    b, ctx, pg = await open_pagina(pw, nep, '/amsterdam/')
+    await pg.click('#leer [data-lact="voortgang"]'); await pg.wait_for_timeout(500)
+    ok(await pg.locator('#vrWerkvorm').count() == 0 and 'Vrijstelling vaardagen' in await pg.inner_text('#leer'), 'zonder update 023: kandidaat ziet de oude vrijstellingsstappen, zonder werkvorm')
+    await pg.click('#leer [data-lact="start"]'); await pg.wait_for_timeout(400); await pg.click('#leer [data-lact="casus"]'); await pg.wait_for_timeout(2500)
+    await pg.evaluate("()=>{const b=document.querySelector('#steps [data-step=\"kandidaat\"]');if(b)b.click()}"); await pg.wait_for_timeout(500)
+    await pg.locator('#panel input[type="text"]').first.fill('Testwaarde'); await pg.keyboard.press('Tab'); await pg.wait_for_timeout(4000)
+    bw = [x[1] for x in nep.rpcs if x[0] == 'bewaar_casus']
+    ok(bw and 'p_status' not in bw[-1], 'zonder update 023: opslaan gaat goed via de oude functie', [list(x) for x in bw][-2:])
+    ok(not pg.fouten, 'zonder update 023 (kandidaat): geen JavaScript-fouten', pg.fouten[:2]); await b.close()
+
+SCENARIOS = [inlog_privacy, brughoogtes, manoeuvres, kandidaat, geslaagd, staff, staff_zonder_022, staff_telefoon, ai, leermeester, paginas, dossier, vrijstelling, zonder_023]
 
 async def main():
     kies = sys.argv[1:]

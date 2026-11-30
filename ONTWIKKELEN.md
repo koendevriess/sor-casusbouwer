@@ -56,6 +56,16 @@ Uit dezelfde bron komen vijf pagina's. Verschillen staan tussen aanwijzingen:
 - Een nieuwe update: maak `supabase/updates/NNN_naam.sql`, schrijf hem zo dat opnieuw uitvoeren geen kwaad kan, en voeg een controle toe in `tests/database_test.py`.
 - De site blijft werken als een update nog niet is uitgevoerd: het betreffende onderdeel toont dan een melding.
 
+### Wat elke update toevoegt (vanaf 023)
+
+**023 — versies, feedbackbibliotheek, status per stap, vrijstellingschecklist** (code in `src/app/21c-dossier.js`, browsertests `dossier`, `vrijstelling`, `zonder_023`)
+
+- `casus_versies`: momentopname van casus en feedback bij inleveren (`lever_in`), bij feedback versturen, bij markeren als geslaagd (eindcontrole) en handmatig. Alleen toevoegen via `versie_vastleggen()`; geen schrijfrechten op de tabel. Medewerkers vergelijken twee versies via ⋯ → Versies bekijken, leermeesters via de knop in het feedbackvak.
+- `feedback_blokken` en `feedback_blok_gebruik`: standaardfeedback per stap (optioneel per vaargebied). Keuzelijst onder elk feedbackveld, beheer onder Hulpmiddelen → Feedbackbibliotheek. `feedback_blok_gebruikt()` telt per inleverronde. Een blok met "aandachtspunt" ziet de kandidaat bij die stap; het blokkeert inleveren niet.
+- `casussen.stap_status`: af/deels/leeg per stap, meegestuurd door `bewaar_casus` (nieuwe parameter `p_status`). Kandidatenlijst toont statusvlakken, versie en "Klaar voor controle", met filters op status, groep en dagen tot examen.
+- `leden.werkvorm` en `leden.vrij_stappen`: vrijstellingschecklist per werkvorm onder Jouw traject (kandidaat zet via `vrijstelling_zetten()`), overzicht onder Voortgang → Vrijstelling, filmpje en voorbeeld per stap onder Instellingen (sleutel `vrijstelling`).
+- Zonder 023 laadt de site de oude kolommen, slaat op met de oude `bewaar_casus` en toont bij de nieuwe onderdelen een melding.
+
 ### Edge Functions
 
 Broncode in `supabase/functions/`. Uitrollen kan met de Supabase CLI (`supabase functions deploy <naam>`) of via het dashboard.

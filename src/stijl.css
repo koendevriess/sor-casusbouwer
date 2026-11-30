@@ -796,3 +796,35 @@ button.pill.stad.groningen,button.pill.stad.utrecht{background:var(--accent-soft
   .dash .row:has(>[data-dact="add"]){flex-direction:row;flex-wrap:wrap;gap:6px;width:100%}
   .dash [data-dact="add"]{padding:7px 11px;font-size:13px;flex:1 1 auto;justify-content:center}
 }
+/* statusvlakjes per stap in het overzicht */
+.stapvl{display:flex;gap:2px;margin-top:5px}
+.stapvl .sv{width:11px;height:8px;border-radius:2px;background:var(--tint-2)}
+.stapvl .sv.done{background:var(--ok)}
+.stapvl .sv.part{background:var(--warn,#d99a00)}
+.dfilters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 10px}
+.dfilters select{max-width:100%}
+/* versies */
+.vstbl td,.vstbl th{vertical-align:middle}
+.vstbl small{display:block;color:var(--ink-3)}
+.vsrow{gap:8px;margin:10px 0}
+.vsh{margin:14px 0 6px;font-size:16px}
+.vsstap{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0}
+.vsstap.anders{border-color:var(--accent)}
+.vsstap-h{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.vsfb{margin:6px 0;color:var(--ink-2);font-size:14px;white-space:pre-wrap}
+.vslist{list-style:none;margin:6px 0 0;padding:0;font-size:14px}
+.vslist li{display:flex;gap:8px;padding:2px 0}
+.vslist li span{width:14px;flex:none;font-weight:700;text-align:center}
+.vslist li.toegevoegd span{color:var(--ok)}
+.vslist li.verwijderd span{color:var(--err)}
+/* feedbackbibliotheek */
+.fbb{gap:8px;margin-top:6px;flex-wrap:wrap;align-items:center}
+.fbb select{max-width:100%;font-size:14px}
+.fbbhint{border:1px solid var(--line);background:var(--tint-2);border-radius:10px;padding:10px 12px;margin:10px 0;font-size:14px}
+.fbbhint ul{margin:6px 0 0;padding-left:18px}
+.fbbhint li{margin:4px 0}
+.fbbtop{margin:4px 0;padding-left:22px}.fbbtop li{margin:5px 0}
+.fbbib tr.dim td{opacity:.55}
+/* vrijstellingschecklist */
+.vrwv{margin:6px 0 10px}
+.vrlinks{display:block;font-size:13px;margin-top:3px}

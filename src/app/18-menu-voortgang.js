@@ -14,12 +14,13 @@ function renderVoortgang(){const st=STADS.includes(APP.vgMap)?APP.vgMap:'alle';A
   let h='<div class="dash-in vg"><div class="row" style="justify-content:space-between;align-items:flex-end"><div><div class="eyebrow">Medewerkers</div><h1>Voortgang</h1></div></div>';
   const FOLDER='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2h8.4A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>';
   h+='<div class="dbar"><div class="folders" role="tablist" aria-label="Vaargebied">'+[['alle','Alle vaargebieden',kandAll.length]].concat(STADS.map(c=>[c,STAD_NAAM[c]||c,kandAll.filter(r=>(r.stad||'amsterdam')===c).length])).map(x=>'<button type="button" role="tab" class="folder'+(st===x[0]?' on':'')+'" aria-selected="'+(st===x[0])+'" data-vgmap="'+esc(x[0])+'">'+(x[0]==='alle'?'':FOLDER)+'<span>'+esc(x[1])+'</span><b>'+x[2]+'</b></button>').join('')+'</div></div>';
-  const tabs=[['actie','Actie nodig',actie.length],['alle','Alle kandidaten',kand.length],['groepen','Groepen en datums',gs.length]].concat(st==='alle'?[]:[['instellingen','Termijnen en stappen',null]]);
+  const tabs=[['actie','Actie nodig',actie.length],['alle','Alle kandidaten',kand.length],['groepen','Groepen en datums',gs.length],['vrijstelling','Vrijstelling',kand.filter(r=>r.vrij_nodig!==false&&vrijKolommen(r)&&!vrijStand(r).klaar).length]].concat(st==='alle'?[]:[['instellingen','Termijnen en stappen',null]]);
   h+='<div class="tabs" role="tablist">'+tabs.map(x=>'<button type="button" role="tab" aria-selected="'+(f===x[0])+'" class="chip'+(f===x[0]?' on':'')+'" data-vgtab="'+x[0]+'">'+x[1]+(x[2]==null?'':' ('+x[2]+')')+'</button>').join('')+'</div>';
   if(st==='alle'&&f!=='groepen')h+='<p class="note">Kies een vaargebied om de termijnen en stappen van dat gebied aan te passen.</p>';
   if(f==='actie'||f==='alle'){const list=f==='actie'?actie:kand.slice().sort((a,b)=>{const x=traject(a).exam,y=traject(b).exam;return((x?x.getTime():Infinity)-(y?y.getTime():Infinity))||a.naam.localeCompare(b.naam)});
     h+=list.length?'<div class="tbl-wrap"><table class="tbl dtbl"><thead><tr><th>Kandidaat</th><th>Generale</th><th>Examen</th><th>Traject</th></tr></thead><tbody>'+list.map(vgRij).join('')+'</tbody></table></div>':'<p class="note">'+(f==='actie'?'Er is nu niets dat aandacht nodig heeft.':'Geen actieve kandidaten.')+'</p>'}
   else if(f==='groepen')h+=groepenView('',st);
+  else if(f==='vrijstelling')h+=vrijOverzicht(kand);
   else h+=vgInstellingen(st);
   $('#dash').innerHTML=h+'</div>'}
 function vgInstellingen(st){const g=gebiedVan(st);if(!g)return'<p class="note">De instellingen voor dit vaargebied zijn nog niet beschikbaar. De database moet eerst worden bijgewerkt (migratie 015).</p>';const d=vgDraft(st);

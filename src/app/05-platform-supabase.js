@@ -28,8 +28,9 @@ async function flush(){if(!APP.target||!APP.sb)return;if(APP.saving){clearTimeou
     if(!APP.exists){const {data,error}=await APP.sb.from('casussen').select('casus,rev').eq('kandidaat_id',id).maybeSingle();if(error)throw error;
       if(data){APP.exists=true;APP.lastRev=data.rev;CASUS_KEYS.forEach(k=>{if(!APP.dirty.has(k)&&data.casus&&data.casus[k]!==undefined)state[k]=clone(data.casus[k])});state=migrate(state);computeRoute();changed({route:true,items:true,panel:false})}}
     keys=APP.exists?[...APP.dirty]:CASUS_KEYS.slice();APP.dirty.clear();
-    const rev=uid();APP.lastRev=rev;const patch={};keys.forEach(k=>patch[k]=clone(state[k]));const pct=progressPct();
-    const {error}=await APP.sb.rpc('bewaar_casus',{p_id:id,p_patch:patch,p_voortgang:pct,p_rev:rev});if(error)throw error;
+    const rev=uid();APP.lastRev=rev;const patch={};keys.forEach(k=>patch[k]=clone(state[k]));const C0=checks();const pct=C0.length?Math.round(C0.filter(x=>x.ok).length/C0.length*100):0;
+    const basis={p_id:id,p_patch:patch,p_voortgang:pct,p_rev:rev};let {error}=await APP.sb.rpc('bewaar_casus',APP.d23===false?basis:Object.assign({p_status:stapStatusNu(C0)},basis));
+    if(error&&APP.d23!==false&&d23Mist(error)){APP.d23=false;({error}=await APP.sb.rpc('bewaar_casus',basis))}if(error)throw error;
     APP.exists=true;Object.assign(APP.meta,{rev,voortgang:pct,bijgewerkt:nowIso()});setSaveState('Opgeslagen · '+fmtDate(nowIso()).split(' ').pop())}
   catch(e){keys.forEach(k=>APP.dirty.add(k));dbError(e,'opslaan')}
   finally{APP.saving=false;if(APP.dirty.size){clearTimeout(APP.t);APP.t=setTimeout(flush,2000)}}}
@@ -142,6 +143,8 @@ async function openCasus(id,role){if(role==='kandidaat'&&isGeslaagd()){showGesla
   else{state=emptyState();if(role==='kandidaat'&&l.data.naam)state.kandidaat.naam=l.data.naam}
   APP.fb=f.data?{stappen:f.data.stappen||{}}:null;APP.fbMailOp=(f.data&&f.data.gemaild_op)||null;
   state.ui={step:'kandidaat'};enterEditor();subscribeCasus(id);navPush({k:'step',step:'kandidaat',id,role});
+  if(role==='staff'&&c.data)setTimeout(()=>{if(APP.target===id&&APP.mode==='edit')stapStatusBijwerken(id,c.data.stap_status)},600);
+  if(role==='staff'||role==='kandidaat')fbbLaad().then(()=>{if(APP.target===id&&APP.mode==='edit'&&!panel.contains(document.activeElement))renderPanel()});
   if(role==='staff')aiLoad(id).then(()=>{if(APP.target!==id)return;if(APP.mode==='edit'&&!panel.contains(document.activeElement))renderPanel();aiAuto(id)})}
 function subscribeCasus(id){try{const ch=APP.sb.channel('casus-'+id+'-'+uid())
   .on('postgres_changes',{event:'*',schema:'public',table:'casussen',filter:'kandidaat_id=eq.'+id},p=>{const n=p&&p.new;if(n&&n.rev&&n.rev===APP.lastRev)return;refreshCasus()})
@@ -175,6 +178,7 @@ async function setStatus(id,status){try{let error;
   if(!APP.isStaff&&status==='ingeleverd'){await flushNow();({error}=await APP.sb.rpc('lever_in'))}
   else{const patch={status};if(status==='ingeleverd')patch.ingeleverd_op=nowIso();if(status==='geslaagd')patch.geslaagd_op=nowIso();({error}=await APP.sb.from('leden').update(patch).eq('id',id))}
   if(error)throw error;
+  if(status==='ingeleverd'&&APP.isStaff)versieVastleggen(id,'inlevering',true);if(status==='geslaagd')await versieVastleggen(id,'eindcontrole',true);
   if(status==='ingeleverd')aiStart(APP.isStaff?id:(APP.target||(APP.lid&&APP.lid.id)),APP.isStaff?'handmatig':'inleveren',true);
   if(id===APP.target){APP.meta.status=status;if(APP.lid&&APP.lid.id===id)APP.lid.status=status;if(status==='ingeleverd')APP.meta.ingeleverdOp=nowIso();if(status==='geslaagd')APP.meta.geslaagdOp=nowIso();renderTop();renderBanner();if(state.ui.step==='controle')renderPanel()}
   if(APP.mode==='dash')loadRoster();
@@ -192,12 +196,12 @@ async function mailFeedback(){try{await flushNow()}catch(e){}const to=APP.target
   const y=await modalBox('Feedback naar '+(APP.targetNaam||'de kandidaat')+' sturen','','<p class="note">De kandidaat krijgt deze e-mail op <b>'+esc(to)+'</b>. Een antwoord van de kandidaat komt bij jou binnen.</p><pre class="mailprev">'+esc(m.body)+'</pre>','Versturen','Annuleren');if(!y)return;
   setSaveState('E-mail versturen…');let why='';
   try{const {data,error}=await APP.sb.functions.invoke('feedback-mail',{body:{kandidaat_id:APP.target,onderwerp:m.subject,tekst:m.body}});
-    if(!error&&data&&data.ok){APP.fbMailOp=data.op||nowIso();setSaveState('E-mail verstuurd');toast('Feedback verstuurd naar '+to);if(APP.mode==='edit')renderPanel();return}
+    if(!error&&data&&data.ok){APP.fbMailOp=data.op||nowIso();versieVastleggen(APP.target,'feedback',true);setSaveState('E-mail verstuurd');toast('Feedback verstuurd naar '+to);if(APP.mode==='edit')renderPanel();return}
     if(error&&error.context&&typeof error.context.json==='function'){try{const j=await error.context.json();why=j&&j.error||''}catch(_){}}else if(data&&data.error)why=data.error}
   catch(e){why=''}
   setSaveState('E-mail niet verstuurd');
   const y2=await modalBox('Automatisch versturen lukt nu niet',why==='niet_ingesteld'?'Het automatisch versturen van e-mail is nog niet ingesteld. Wil je de e-mail openen in je eigen mailprogramma?':'De e-mail kon niet automatisch worden verstuurd'+(why&&why!=='niet_ingesteld'?' ('+why+')':'')+'. Wil je hem openen in je eigen mailprogramma?','','Mailprogramma openen','Annuleren');
-  if(y2)openMailto(to,m)}
+  if(y2){openMailto(to,m);versieVastleggen(APP.target,'feedback',true)}}
 document.addEventListener('click',e=>{if(e.target.closest('[data-top-mail]'))mailFeedback()});
 async function goHome(){if(APP.role==='login'||!APP.sb)return;try{await flushNow()}catch(e){}
   if(APP.lid&&(APP.isStaff||APP.isLm)){openDashboard();return}

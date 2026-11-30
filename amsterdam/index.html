@@ -799,6 +799,38 @@ button.pill.stad.groningen,button.pill.stad.utrecht{background:var(--accent-soft
   .dash .row:has(>[data-dact="add"]){flex-direction:row;flex-wrap:wrap;gap:6px;width:100%}
   .dash [data-dact="add"]{padding:7px 11px;font-size:13px;flex:1 1 auto;justify-content:center}
 }
+/* statusvlakjes per stap in het overzicht */
+.stapvl{display:flex;gap:2px;margin-top:5px}
+.stapvl .sv{width:11px;height:8px;border-radius:2px;background:var(--tint-2)}
+.stapvl .sv.done{background:var(--ok)}
+.stapvl .sv.part{background:var(--warn,#d99a00)}
+.dfilters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 10px}
+.dfilters select{max-width:100%}
+/* versies */
+.vstbl td,.vstbl th{vertical-align:middle}
+.vstbl small{display:block;color:var(--ink-3)}
+.vsrow{gap:8px;margin:10px 0}
+.vsh{margin:14px 0 6px;font-size:16px}
+.vsstap{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0}
+.vsstap.anders{border-color:var(--accent)}
+.vsstap-h{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.vsfb{margin:6px 0;color:var(--ink-2);font-size:14px;white-space:pre-wrap}
+.vslist{list-style:none;margin:6px 0 0;padding:0;font-size:14px}
+.vslist li{display:flex;gap:8px;padding:2px 0}
+.vslist li span{width:14px;flex:none;font-weight:700;text-align:center}
+.vslist li.toegevoegd span{color:var(--ok)}
+.vslist li.verwijderd span{color:var(--err)}
+/* feedbackbibliotheek */
+.fbb{gap:8px;margin-top:6px;flex-wrap:wrap;align-items:center}
+.fbb select{max-width:100%;font-size:14px}
+.fbbhint{border:1px solid var(--line);background:var(--tint-2);border-radius:10px;padding:10px 12px;margin:10px 0;font-size:14px}
+.fbbhint ul{margin:6px 0 0;padding-left:18px}
+.fbbhint li{margin:4px 0}
+.fbbtop{margin:4px 0;padding-left:22px}.fbbtop li{margin:5px 0}
+.fbbib tr.dim td{opacity:.55}
+/* vrijstellingschecklist */
+.vrwv{margin:6px 0 10px}
+.vrlinks{display:block;font-size:13px;margin-top:3px}
 </style>
 </head>
 <body>
@@ -996,8 +1028,9 @@ async function flush(){if(!APP.target||!APP.sb)return;if(APP.saving){clearTimeou
     if(!APP.exists){const {data,error}=await APP.sb.from('casussen').select('casus,rev').eq('kandidaat_id',id).maybeSingle();if(error)throw error;
       if(data){APP.exists=true;APP.lastRev=data.rev;CASUS_KEYS.forEach(k=>{if(!APP.dirty.has(k)&&data.casus&&data.casus[k]!==undefined)state[k]=clone(data.casus[k])});state=migrate(state);computeRoute();changed({route:true,items:true,panel:false})}}
     keys=APP.exists?[...APP.dirty]:CASUS_KEYS.slice();APP.dirty.clear();
-    const rev=uid();APP.lastRev=rev;const patch={};keys.forEach(k=>patch[k]=clone(state[k]));const pct=progressPct();
-    const {error}=await APP.sb.rpc('bewaar_casus',{p_id:id,p_patch:patch,p_voortgang:pct,p_rev:rev});if(error)throw error;
+    const rev=uid();APP.lastRev=rev;const patch={};keys.forEach(k=>patch[k]=clone(state[k]));const C0=checks();const pct=C0.length?Math.round(C0.filter(x=>x.ok).length/C0.length*100):0;
+    const basis={p_id:id,p_patch:patch,p_voortgang:pct,p_rev:rev};let {error}=await APP.sb.rpc('bewaar_casus',APP.d23===false?basis:Object.assign({p_status:stapStatusNu(C0)},basis));
+    if(error&&APP.d23!==false&&d23Mist(error)){APP.d23=false;({error}=await APP.sb.rpc('bewaar_casus',basis))}if(error)throw error;
     APP.exists=true;Object.assign(APP.meta,{rev,voortgang:pct,bijgewerkt:nowIso()});setSaveState('Opgeslagen · '+fmtDate(nowIso()).split(' ').pop())}
   catch(e){keys.forEach(k=>APP.dirty.add(k));dbError(e,'opslaan')}
   finally{APP.saving=false;if(APP.dirty.size){clearTimeout(APP.t);APP.t=setTimeout(flush,2000)}}}
@@ -1110,6 +1143,8 @@ async function openCasus(id,role){if(role==='kandidaat'&&isGeslaagd()){showGesla
   else{state=emptyState();if(role==='kandidaat'&&l.data.naam)state.kandidaat.naam=l.data.naam}
   APP.fb=f.data?{stappen:f.data.stappen||{}}:null;APP.fbMailOp=(f.data&&f.data.gemaild_op)||null;
   state.ui={step:'kandidaat'};enterEditor();subscribeCasus(id);navPush({k:'step',step:'kandidaat',id,role});
+  if(role==='staff'&&c.data)setTimeout(()=>{if(APP.target===id&&APP.mode==='edit')stapStatusBijwerken(id,c.data.stap_status)},600);
+  if(role==='staff'||role==='kandidaat')fbbLaad().then(()=>{if(APP.target===id&&APP.mode==='edit'&&!panel.contains(document.activeElement))renderPanel()});
   if(role==='staff')aiLoad(id).then(()=>{if(APP.target!==id)return;if(APP.mode==='edit'&&!panel.contains(document.activeElement))renderPanel();aiAuto(id)})}
 function subscribeCasus(id){try{const ch=APP.sb.channel('casus-'+id+'-'+uid())
   .on('postgres_changes',{event:'*',schema:'public',table:'casussen',filter:'kandidaat_id=eq.'+id},p=>{const n=p&&p.new;if(n&&n.rev&&n.rev===APP.lastRev)return;refreshCasus()})
@@ -1143,6 +1178,7 @@ async function setStatus(id,status){try{let error;
   if(!APP.isStaff&&status==='ingeleverd'){await flushNow();({error}=await APP.sb.rpc('lever_in'))}
   else{const patch={status};if(status==='ingeleverd')patch.ingeleverd_op=nowIso();if(status==='geslaagd')patch.geslaagd_op=nowIso();({error}=await APP.sb.from('leden').update(patch).eq('id',id))}
   if(error)throw error;
+  if(status==='ingeleverd'&&APP.isStaff)versieVastleggen(id,'inlevering',true);if(status==='geslaagd')await versieVastleggen(id,'eindcontrole',true);
   if(status==='ingeleverd')aiStart(APP.isStaff?id:(APP.target||(APP.lid&&APP.lid.id)),APP.isStaff?'handmatig':'inleveren',true);
   if(id===APP.target){APP.meta.status=status;if(APP.lid&&APP.lid.id===id)APP.lid.status=status;if(status==='ingeleverd')APP.meta.ingeleverdOp=nowIso();if(status==='geslaagd')APP.meta.geslaagdOp=nowIso();renderTop();renderBanner();if(state.ui.step==='controle')renderPanel()}
   if(APP.mode==='dash')loadRoster();
@@ -1160,12 +1196,12 @@ async function mailFeedback(){try{await flushNow()}catch(e){}const to=APP.target
   const y=await modalBox('Feedback naar '+(APP.targetNaam||'de kandidaat')+' sturen','','<p class="note">De kandidaat krijgt deze e-mail op <b>'+esc(to)+'</b>. Een antwoord van de kandidaat komt bij jou binnen.</p><pre class="mailprev">'+esc(m.body)+'</pre>','Versturen','Annuleren');if(!y)return;
   setSaveState('E-mail versturen…');let why='';
   try{const {data,error}=await APP.sb.functions.invoke('feedback-mail',{body:{kandidaat_id:APP.target,onderwerp:m.subject,tekst:m.body}});
-    if(!error&&data&&data.ok){APP.fbMailOp=data.op||nowIso();setSaveState('E-mail verstuurd');toast('Feedback verstuurd naar '+to);if(APP.mode==='edit')renderPanel();return}
+    if(!error&&data&&data.ok){APP.fbMailOp=data.op||nowIso();versieVastleggen(APP.target,'feedback',true);setSaveState('E-mail verstuurd');toast('Feedback verstuurd naar '+to);if(APP.mode==='edit')renderPanel();return}
     if(error&&error.context&&typeof error.context.json==='function'){try{const j=await error.context.json();why=j&&j.error||''}catch(_){}}else if(data&&data.error)why=data.error}
   catch(e){why=''}
   setSaveState('E-mail niet verstuurd');
   const y2=await modalBox('Automatisch versturen lukt nu niet',why==='niet_ingesteld'?'Het automatisch versturen van e-mail is nog niet ingesteld. Wil je de e-mail openen in je eigen mailprogramma?':'De e-mail kon niet automatisch worden verstuurd'+(why&&why!=='niet_ingesteld'?' ('+why+')':'')+'. Wil je hem openen in je eigen mailprogramma?','','Mailprogramma openen','Annuleren');
-  if(y2)openMailto(to,m)}
+  if(y2){openMailto(to,m);versieVastleggen(APP.target,'feedback',true)}}
 document.addEventListener('click',e=>{if(e.target.closest('[data-top-mail]'))mailFeedback()});
 async function goHome(){if(APP.role==='login'||!APP.sb)return;try{await flushNow()}catch(e){}
   if(APP.lid&&(APP.isStaff||APP.isLm)){openDashboard();return}
@@ -1345,7 +1381,7 @@ function fillWho(){}
 function topAct(a){
   if(a==='new')newCase();else if(a==='example')confirmBox('Voorbeeldcasus laden?','De huidige casus in deze browser wordt vervangen door de voorbeeldcasus.','Voorbeeld laden').then(y=>{if(y){state=exampleState();enterEditor();saveLocal()}});
   else if(a==='backup')downloadBackup();else if(a==='dash'){flushNow().then(openDashboard)}else if(a==='example-view'&&!APP.isLm){unsubAll();APP.role='voorbeeld';APP.target=null;APP.fb=null;state=exampleState();enterEditor()}
-  else if(a==='mail')mailFeedback();else if(a==='leer')flushNow().then(()=>openLeer(false));else if(a==='casus'){if(APP.lid&&casusOpen())openCasus(APP.lid.id,'kandidaat')}else if(a==='leer-view')openLeerPreview();else if(a==='cvo')openCvoMenu();else if(a==='kandidaten')navTo('');else if(['groepen','voortgang','leeromgeving','gebied','hulp','instellingen'].includes(a))navTo(a);else if(a.indexOf('video-')===0)videoOpen(a.slice(6));else if(a==='tr-view'){openLeerPreview().then(()=>trOpen('kvb',null))}else if(a==='leer-reset')confirmBox('Voortgang wissen?','Je voorbeeldvoortgang in deze browser wordt gewist.','Wissen').then(y=>{if(y){try{localStorage.removeItem(PV_KEY)}catch(e){}openLeerPreview()}});else if(a==='logout')logout();else if(a==='login')showLogin()}
+  else if(a==='mail')mailFeedback();else if(a==='leer')flushNow().then(()=>openLeer(false));else if(a==='casus'){if(APP.lid&&casusOpen())openCasus(APP.lid.id,'kandidaat')}else if(a==='leer-view')openLeerPreview();else if(a==='cvo')openCvoMenu();else if(a==='kandidaten')navTo('');else if(['groepen','voortgang','leeromgeving','gebied','hulp','instellingen'].includes(a))navTo(a);else if(a.indexOf('video-')===0)videoOpen(a.slice(6));else if(a==='feedbackbib'&&APP.isStaff)navTo('feedback');else if(a==='tr-view'){openLeerPreview().then(()=>trOpen('kvb',null))}else if(a==='leer-reset')confirmBox('Voortgang wissen?','Je voorbeeldvoortgang in deze browser wordt gewist.','Wissen').then(y=>{if(y){try{localStorage.removeItem(PV_KEY)}catch(e){}openLeerPreview()}});else if(a==='logout')logout();else if(a==='login')showLogin()}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-top]');if(!b||b.disabled)return;topAct(b.dataset.top)});
 /* vaste menubalk voor medewerkers en leermeesters (onder de bovenbalk, op elk scherm) */
 const NAV_ITEMS=[['','kandidaten','👥','Kandidaten'],['groepen','groepen','🎓','Examengroepen'],['voortgang','voortgang','📊','Voortgang'],['leeromgeving','leeromgeving','📚','Leeromgeving'],['gebied','gebied','🗺️','Vaargebieden'],['hulp','hulp','🧰','Hulpmiddelen'],['instellingen','instellingen','⚙️','Instellingen']];
@@ -1362,6 +1398,7 @@ async function navTo(v){if(!(APP.isStaff||APP.isLm))return;if(APP.isLm&&!['','hu
 function renderHulp(){const kaart=(act,ico,kop,sub)=>'<button type="button" class="ltile" data-top="'+act+'"><span class="ltile-i" aria-hidden="true">'+ico+'</span><span class="ltile-t"><b>'+kop+'</b><span>'+sub+'</span></span><span class="ltile-go" aria-hidden="true">→</span></button>';
   $('#dash').innerHTML='<div class="dash-in"><div class="eyebrow">'+(APP.isStaff?'Medewerkers':'Leermeesters')+'</div><h1 class="pagetitle">Hulpmiddelen</h1><div class="ltiles hulp">'+
     (typeof cvoAan==='function'&&cvoAan()?kaart('cvo','📄','CVO’s van de schepen','Pagina 2 van het certificaat van onderzoek downloaden'):'')+
+    (APP.isStaff?kaart('feedbackbib','🗂️','Feedbackbibliotheek','Standaardfeedback per stap beheren en zien wat vaak terugkomt'):'')+
     (APP.isLm?'':kaart('example-view','⚓','Voorbeeldcasus','Een volledig ingevulde casus om te laten zien of te vergelijken'))+
     kaart('leer-view','📖','Voorbeeld SOR-leeromgeving','Zo ziet de theorie eruit voor een kandidaat')+
     kaart('tr-view','⛵','Voorbeeld Schipper KVB – Basic Training','Zo ziet de interne training eruit voor een schipper')+
@@ -1380,9 +1417,9 @@ const fText=(path,label,val,ph,o)=>{o=o||{};return'<div class="field"><label for
 const fNum=(path,label,val,ph)=>'<div class="field"><label for="f-'+path+'">'+label+'</label><input type="text" inputmode="decimal" id="f-'+path+'" data-path="'+path+'" data-num="1" value="'+(val==null?'':esc(String(val).replace('.',',')))+'" placeholder="'+esc(ph||'')+'"'+RO()+'></div>';
 const fArea=(path,label,val,ph,rows)=>'<div class="field"><label for="f-'+path+'">'+label+'</label><textarea id="f-'+path+'" data-path="'+path+'" rows="'+(rows||4)+'" placeholder="'+esc(ph||'')+'"'+RO()+'>'+esc(val||'')+'</textarea></div>';
 function head(id,intro){const s=STEPS.find(x=>x.id===id);return'<div class="ph"><div class="eyebrow">'+esc(s.o)+'</div><h1>'+esc(s.t)+'</h1>'+(intro?'<p class="lead">'+intro+'</p>':'')+'</div>'+fbCard(id)}
-function fbCard(id){return fbCard0(id)+aiBox(id)}
+function fbCard(id){return fbCard0(id)+fbbAandacht(id)+aiBox(id)}
 function fbCard0(id){if(id==='controle'||!['kandidaat','staff'].includes(APP.role))return'';const f=fbStep(id);const who=f&&f.door?(APP.staffNames[f.door]||(f.door===APP.uid?'jij':'Flagship Academy')):'';
-  if(APP.role==='staff')return'<section class="fb staff"><div class="fb-h"><b>Feedback voor de kandidaat</b><span class="fb-st"><button type="button" class="chip'+(f&&f.status==='ok'?' ok':'')+'" data-fbst="ok" data-step="-" data-fbstep="'+id+'">Akkoord</button><button type="button" class="chip'+(f&&f.status==='aanpassen'?' on':'')+'" data-fbst="aanpassen" data-fbstep="'+id+'">Aanpassen</button></span></div><textarea data-fb="'+id+'" rows="3" placeholder="Wat moet de kandidaat bij deze stap verbeteren?">'+esc(f&&f.tekst||'')+'</textarea><div class="row" style="margin-top:6px">'+fbMailRow()+'</div>'+(f&&f.op?'<div class="fb-meta">Laatst bijgewerkt '+esc(fmtDate(f.op))+(who?' door '+esc(who):'')+'</div>':'')+'</section>';
+  if(APP.role==='staff')return'<section class="fb staff"><div class="fb-h"><b>Feedback voor de kandidaat</b><span class="fb-st"><button type="button" class="chip'+(f&&f.status==='ok'?' ok':'')+'" data-fbst="ok" data-step="-" data-fbstep="'+id+'">Akkoord</button><button type="button" class="chip'+(f&&f.status==='aanpassen'?' on':'')+'" data-fbst="aanpassen" data-fbstep="'+id+'">Aanpassen</button></span></div><textarea data-fb="'+id+'" rows="3" placeholder="Wat moet de kandidaat bij deze stap verbeteren?">'+esc(f&&f.tekst||'')+'</textarea>'+fbbKeuze(id)+'<div class="row" style="margin-top:6px">'+fbMailRow()+'</div>'+(f&&f.op?'<div class="fb-meta">Laatst bijgewerkt '+esc(fmtDate(f.op))+(who?' door '+esc(who):'')+'</div>':'')+'</section>';
   if(!f||(!f.tekst&&!f.status))return'';return'<section class="fb'+(f.status==='ok'?' ok':'')+'"><div class="fb-h"><b>Feedback van je opleider</b>'+(f.status==='aanpassen'?'<span class="pill acc">Aanpassen</span>':f.status==='ok'?'<span class="pill ok">Akkoord</span>':'')+'</div>'+(f.tekst?'<p>'+esc(f.tekst)+'</p>':'')+'<div class="fb-meta">'+esc(fmtDate(f.op))+(who?' · '+esc(who):'')+'</div></section>'}
 function foot(id){const i=STEPS.findIndex(s=>s.id===id);const p=STEPS[i-1],n=STEPS[i+1];return'<div class="nav-foot">'+(p?'<button class="btn" type="button" data-step="'+p.id+'">← '+esc(p.t)+'</button>':'<span></span>')+(n?'<button class="btn primary" type="button" data-step="'+n.id+'">'+esc(n.t)+' →</button>':'')+'</div>'}
 function renderPanel(){if(APP.mode!=='edit')return;const id=state.ui.step;const v=VIEWS[id]||VIEWS.kandidaat;panel.innerHTML='<div class="pin">'+v()+foot(id)+'</div>';hydratePhotos()}
@@ -1458,7 +1495,7 @@ VIEWS.milieu=()=>{const m=state.milieu;const ed=editable();let h=head('milieu','
  h+='<section class="sec"><h2>14. Wat wordt bedoeld met 0% uitstoot?</h2>'+fArea('milieu.nul','Antwoord',m.nul,'',3)+'</section>';
  h+='<section class="sec"><h2>15. Welke ontwikkelingen zijn er op het gebied van milieuvriendelijke aandrijvingen?</h2>'+fArea('milieu.ontw','Antwoord',m.ontw,'',4)+'</section>';return h};
 VIEWS.controle=()=>{const all=CHECKS.length,ok=CHECKS.filter(c=>c.ok).length,errs=CHECKS.filter(c=>c.level==='err').length;const r=APP.role;let h=head('controle','Controleer je casus en download de PDF. Print hem twee keer voor de toets.'+(r==='kandidaat'?' Lever hem uiterlijk een week voor je generale in bij Flagship Academy.':''));
- if(r==='staff'){const f=fbStep('algemeen');h+='<section class="fb staff"><div class="fb-h"><b>Algemene feedback</b></div><textarea data-fb="algemeen" rows="4" placeholder="Samenvatting voor de kandidaat">'+esc(f&&f.tekst||'')+'</textarea><div class="row" style="margin-top:6px">'+fbMailRow()+'</div></section>'+aiOverzicht()}
+ if(r==='staff'){const f=fbStep('algemeen');h+='<section class="fb staff"><div class="fb-h"><b>Algemene feedback</b></div><textarea data-fb="algemeen" rows="4" placeholder="Samenvatting voor de kandidaat">'+esc(f&&f.tekst||'')+'</textarea>'+fbbKeuze('algemeen')+'<div class="row" style="margin-top:6px">'+fbMailRow()+(APP.d23===false?'':'<button type="button" class="btn sm" data-versies="'+esc(APP.target||'')+'">Versies bekijken</button>')+'</div></section>'+aiOverzicht()}
  else if(r==='kandidaat'){const f=fbStep('algemeen');if(f&&f.tekst)h+='<section class="fb"><div class="fb-h"><b>Algemene feedback van je opleider</b></div><p>'+esc(f.tekst)+'</p><div class="fb-meta">'+esc(fmtDate(f.op))+'</div></section>'}
  h+='<div class="big-score"><span class="v">'+Math.round(ok/all*100)+'%</span><div><b>'+ok+' van '+all+' controles in orde</b><div class="note">'+(errs?errs+' punt(en) moeten nog worden ingevuld of verbeterd. Je kunt de PDF ook nu al downloaden.':'De casus is compleet.')+'</div></div></div>';
  h+='<div class="row"><button type="button" class="btn primary" data-act="pdf" id="btnPdf">PDF downloaden</button>'+(r==='local'?'<button type="button" class="btn" data-act="backup">Back-up (.json)</button>':'')+(r==='kandidaat'?(APP.meta.status==='ingeleverd'||APP.meta.status==='geslaagd'?'<span class="pill blue">Ingeleverd op '+esc(fmtDate(APP.meta.ingeleverdOp))+'</span>':'<button type="button" class="btn soft" data-act="inleveren">Inleveren bij Flagship Academy</button>'):'')+'</div><p class="note" id="pdfNote">De PDF bevat een voorblad, de routekaart met genummerde bruggen en meldpunten, en alle opdrachten.</p>';
@@ -1470,7 +1507,9 @@ VIEWS.controle=()=>{const all=CHECKS.length,ok=CHECKS.filter(c=>c.ok).length,err
 let rosterT=null;const debRoster=()=>{clearTimeout(rosterT);rosterT=setTimeout(loadRoster,400)};
 function openDashboard(){unsubAll();sjToepassen(null);if(APP.dashMap==null){try{APP.dashMap=localStorage.getItem('sor-dash-map')||'alle';APP.dashSort=localStorage.getItem('sor-dash-sort')||'bijgewerkt'}catch(e){APP.dashMap='alle'}}APP.role='dash';APP.mode='dash';APP.target=null;APP.fb=null;if(APP.isLm&&!['','hulp'].includes(APP.dashView||''))APP.dashView='';navPush({k:'dash',v:APP.dashView||''});if(APP.isLm&&APP.dashFilter==='team')APP.dashFilter='actief';showMode('dash');renderTop();renderDash();loadRoster();
   try{const ch=APP.sb.channel('dash-'+uid()).on('postgres_changes',{event:'*',schema:'public',table:'leden'},debRoster).on('postgres_changes',{event:'*',schema:'public',table:'casussen'},debRoster).on('postgres_changes',{event:'*',schema:'public',table:'feedback'},debRoster).on('postgres_changes',{event:'*',schema:'public',table:'theorie'},debRoster).on('postgres_changes',{event:'*',schema:'public',table:'leermeester_toegang'},debRoster).on('postgres_changes',{event:'*',schema:'public',table:'leermeester_gebied'},debRoster).on('postgres_changes',{event:'*',schema:'public',table:'groepen'},debRoster).subscribe();APP.chans.push(ch)}catch(e){}}
-const LEDEN_COLS='id,naam,rol,code,user_id,email,status,stad,aangemaakt,gekoppeld_op,ingeleverd_op,geslaagd_op,casus_vrij,groep_id,examen_op,generale_op,vrij_nodig,vrij_verstuurd_op,vrij_geupload_op,vrij_geregistreerd_op,stappen,casussen(voortgang,bijgewerkt),feedback(stappen),theorie(xp,hoofdstukken,geslaagd_op,data),sjabloon_id,trainingen';
+const LEDEN_COLS0='id,naam,rol,code,user_id,email,status,stad,aangemaakt,gekoppeld_op,ingeleverd_op,geslaagd_op,casus_vrij,groep_id,examen_op,generale_op,vrij_nodig,vrij_verstuurd_op,vrij_geupload_op,vrij_geregistreerd_op,stappen,casussen(voortgang,bijgewerkt),feedback(stappen),theorie(xp,hoofdstukken,geslaagd_op,data),sjabloon_id,trainingen';
+/* met update 023: status per stap en vrijstellingschecklist */
+const LEDEN_COLS='id,naam,rol,code,user_id,email,status,stad,aangemaakt,gekoppeld_op,ingeleverd_op,geslaagd_op,casus_vrij,groep_id,examen_op,generale_op,vrij_nodig,vrij_verstuurd_op,vrij_geupload_op,vrij_geregistreerd_op,stappen,casussen(voortgang,bijgewerkt,stap_status),feedback(stappen),theorie(xp,hoofdstukken,geslaagd_op,data),sjabloon_id,trainingen,werkvorm,vrij_stappen';
 /* PDF van een casus downloaden zonder de casus te openen. Hoort de kandidaat bij een ander vaargebied,
    dan gaat het via de casusbouwer van dat gebied (andere kaart): ?pdf=<id>. */
 async function casusPdf(r){const st=r.stad||'amsterdam';
@@ -1483,13 +1522,16 @@ async function casusPdf(r){const st=r.stad||'amsterdam';
   catch(e){console.error(e);toast('Het maken van de PDF is mislukt.',true)}
   finally{state=s0;R=r0;window.__pdfBusy=false}}
 async function casusPdfId(id){const {data}=await APP.sb.from('leden').select('id,naam,stad').eq('id',id).maybeSingle();if(data)await casusPdf(data);else toast('Deze kandidaat bestaat niet (meer).',true)}
-async function loadRoster(){if(!APP.sb)return;const [q,lt,lg,gr,cb,lgr]=await Promise.all([APP.sb.from('leden').select(LEDEN_COLS).order('aangemaakt',{ascending:false}),APP.isStaff?APP.sb.from('leermeester_toegang').select('leermeester_id,kandidaat_id'):Promise.resolve({data:[],error:null}),APP.sb.from('leermeester_gebied').select('leermeester_id,stad'),APP.sb.from('groepen').select('*'),APP.isStaff||APP.isLm?APP.sb.from('cbr_bevestiging').select('kandidaat_id,naam,geupload'):Promise.resolve({data:[],error:null}),APP.isStaff||APP.isLm?APP.sb.from('leermeester_groep').select('leermeester_id,groep_id'):Promise.resolve({data:[],error:null})]);
+async function loadRoster(){if(!APP.sb)return;const pV=laadVersies();const [q,lt,lg,gr,cb,lgr]=await Promise.all([APP.sb.from('leden').select(LEDEN_COLS).order('aangemaakt',{ascending:false}),APP.isStaff?APP.sb.from('leermeester_toegang').select('leermeester_id,kandidaat_id'):Promise.resolve({data:[],error:null}),APP.sb.from('leermeester_gebied').select('leermeester_id,stad'),APP.sb.from('groepen').select('*'),APP.isStaff||APP.isLm?APP.sb.from('cbr_bevestiging').select('kandidaat_id,naam,geupload'):Promise.resolve({data:[],error:null}),APP.isStaff||APP.isLm?APP.sb.from('leermeester_groep').select('leermeester_id,groep_id'):Promise.resolve({data:[],error:null})]);
   let {data,error}=q;
+  /* database zonder update 023: zonder de nieuwe kolommen opnieuw laden */
+  if(error&&/stap_status|werkvorm|vrij_stappen/.test(error.message||'')){APP.d23=false;const r=await APP.sb.from('leden').select(LEDEN_COLS0).order('aangemaakt',{ascending:false});data=r.data;error=r.error}
   /* database zonder migratie 015 (kolom leden.stappen bestaat nog niet): zonder die kolom opnieuw laden */
-  if(error&&/trainingen/.test(error.message||'')){const r=await APP.sb.from('leden').select(LEDEN_COLS.replace(',trainingen','')).order('aangemaakt',{ascending:false});data=r.data;error=r.error}
-  if(error&&/sjabloon_id/.test(error.message||'')){const r=await APP.sb.from('leden').select(LEDEN_COLS.replace(',sjabloon_id','').replace(',trainingen','')).order('aangemaakt',{ascending:false});data=r.data;error=r.error}
-  if(error&&/stappen/.test(error.message||'')){const r=await APP.sb.from('leden').select(LEDEN_COLS.replace(',stappen,',',').replace(',sjabloon_id','').replace(',trainingen','')).order('aangemaakt',{ascending:false});data=r.data;error=r.error}
+  if(error&&/trainingen/.test(error.message||'')){const r=await APP.sb.from('leden').select(LEDEN_COLS0.replace(',trainingen','')).order('aangemaakt',{ascending:false});data=r.data;error=r.error}
+  if(error&&/sjabloon_id/.test(error.message||'')){const r=await APP.sb.from('leden').select(LEDEN_COLS0.replace(',sjabloon_id','').replace(',trainingen','')).order('aangemaakt',{ascending:false});data=r.data;error=r.error}
+  if(error&&/stappen/.test(error.message||'')){const r=await APP.sb.from('leden').select(LEDEN_COLS0.replace(',stappen,',',').replace(',sjabloon_id','').replace(',trainingen','')).order('aangemaakt',{ascending:false});data=r.data;error=r.error}
   if(error){dbError(error,'laden');return}
+  await pV;
   APP.roster=(data||[]).map(r=>Object.assign({},r,{cas:one(r.casussen),fbk:one(r.feedback),th:one(r.theorie)}));APP.staffNames={};APP.roster.forEach(r=>{if((r.rol==='medewerker'||r.rol==='leermeester')&&r.user_id)APP.staffNames[r.user_id]=r.naam});
   APP.lmOf={};APP.lmFor={};((lt&&lt.data)||[]).forEach(x=>{(APP.lmOf[x.leermeester_id]=APP.lmOf[x.leermeester_id]||[]).push(x.kandidaat_id);(APP.lmFor[x.kandidaat_id]=APP.lmFor[x.kandidaat_id]||[]).push(x.leermeester_id)});
   if(gr&&!gr.error)APP.groepen=gr.data||[];
@@ -1530,7 +1572,7 @@ async function cvoPdf(id,btn){const bt=BOATS.find(b=>b.id===id);const J=window.j
     const doc=new J({unit:'mm',format:'a4'}),W=210,H=297,M=10;let w=W-2*M,h=w*bt.cvo[1]/bt.cvo[0];if(h>H-2*M){h=H-2*M;w=h*bt.cvo[0]/bt.cvo[1]}
     doc.setProperties({title:'CVO '+bt.naam+' (pagina 2)'});doc.addImage(du,'JPEG',(W-w)/2,(H-h)/2,w,h);doc.save('CVO '+bt.naam+' (pagina 2).pdf')}
   finally{if(btn)btn.disabled=false}}
-function renderDash(){if(APP.mode!=='dash')return;if(APP.dashView==='voortgang'&&APP.isStaff){renderVoortgang();return}if(gbPagina()&&APP.isStaff){renderGebiedBouwer();return}if(APP.dashView==='hulp'){renderHulp();return}if(APP.dashView==='groepen'&&APP.isStaff){renderGroepen();return}if(APP.dashView==='instellingen'&&APP.isStaff){renderInstellingen();return}const lm=APP.isLm;let f=APP.dashFilter;if(lm&&f==='team')f='actief';if(f==='actie'||f==='groepen')f='actief';
+function renderDash(){if(APP.mode!=='dash')return;if(APP.dashView==='voortgang'&&APP.isStaff){renderVoortgang();return}if(gbPagina()&&APP.isStaff){renderGebiedBouwer();return}if(APP.dashView==='hulp'){renderHulp();return}if(APP.dashView==='groepen'&&APP.isStaff){renderGroepen();return}if(APP.dashView==='instellingen'&&APP.isStaff){renderInstellingen();return}if(APP.dashView==='feedback'&&APP.isStaff){renderFbBib();return}const lm=APP.isLm;let f=APP.dashFilter;if(lm&&f==='team')f='actief';if(f==='actie'||f==='groepen')f='actief';
   const map=STADS.includes(APP.dashMap)?APP.dashMap:'alle',q=(APP.dashQ||'').trim().toLowerCase(),qc=q.replace(/[^a-z0-9]/g,'');
   const qm=r=>!q||(r.naam||'').toLowerCase().includes(q)||(r.email||'').toLowerCase().includes(q)||(qc.length>=3&&(r.code||'').toLowerCase().includes(qc));
   const kandAll=APP.roster.filter(r=>r.rol==='kandidaat');const kand=kandAll.filter(r=>(map==='alle'||(r.stad||'amsterdam')===map)&&qm(r)),team=APP.roster.filter(r=>(r.rol==='medewerker'||r.rol==='leermeester')&&qm(r));
@@ -1547,9 +1589,10 @@ function renderDash(){if(APP.mode!=='dash')return;if(APP.dashView==='voortgang'&
   if(f==='team'){h+=team.length?'<div class="tbl-wrap"><table class="tbl dtbl"><thead><tr><th>Naam</th><th>Rol</th><th>Toegang</th><th>Toegevoegd</th><th></th></tr></thead><tbody>'+team.slice().sort(dashSorter()).map(r=>{const me=APP.lid&&r.id===APP.lid.id;const isLm=r.rol==='leermeester';const ks=(APP.lmOf[r.id]||[]).map(k=>{const x=APP.roster.find(y=>y.id===k);return x?x.naam:''}).filter(Boolean);
       return'<tr><td class="c-person"><div class="person">'+avatar(r)+'<div><b>'+esc(r.naam)+'</b>'+(me?' <span class="pill unk">jij</span>':'')+codeCell(r)+'</div></div></td><td data-l="Rol"><span class="pill '+(isLm?'blue':'unk')+'">'+ROL_LABEL[r.rol]+'</span></td><td class="c-wide" data-l="Toegang">'+(isLm?gebChips(r)+(ks.length?'<small>Losse kandidaten: '+esc(ks.join(', '))+'</small>':'')+lmGroepTxt(r):'<span class="note">Alle</span>')+'</td><td data-l="Toegevoegd" class="c-date">'+esc(fmtDate(r.aangemaakt))+'</td><td class="c-act"><div class="acts">'+(isLm?'<button type="button" class="btn sm primary" data-dact="koppel" data-id="'+esc(r.id)+'">Losse kandidaten</button>':'')+('<button type="button" class="btn sm soft amore" data-dact="menu" data-id="'+esc(r.id)+'" aria-haspopup="menu" aria-label="Meer acties voor '+esc(r.naam)+'" title="Meer acties">⋯</button>')+'</div></td></tr>'}).join('')+'</tbody></table></div>':'<p class="note">Nog geen teamleden.</p>'}
   else if(f==='groepen'&&!lm){h+=groepenView(q)}
-  else{const list=f==='actie'?kand.filter(actieNodig).sort((a,b)=>(eersteDl(a)-eersteDl(b))||a.naam.localeCompare(b.naam)):kand.filter(r=>f==='actief'?r.status!=='geslaagd':r.status===f).sort(dashSorter());
+  else{const list=f==='actie'?kand.filter(actieNodig).sort((a,b)=>(eersteDl(a)-eersteDl(b))||a.naam.localeCompare(b.naam)):dashFilterToe(kand.filter(r=>f==='actief'?r.status!=='geslaagd':r.status===f)).sort(dashSorter());
+    h+=dashFilters(map);if(!list.length&&(APP.dashStatus||APP.dashGroep||APP.dashExam))h+='<p class="note">Geen kandidaten met deze filters.</p>';else
     h+=list.length?'<div class="tbl-wrap"><table class="tbl dtbl"><thead><tr><th>Kandidaat</th>'+(showTh?'<th>Theorie</th>':'')+'<th>Casus</th><th>Status</th>'+(trajectZichtbaar()?'<th>Traject</th>':'')+'<th></th></tr></thead><tbody>'+list.map(r=>{const v=(r.cas&&r.cas.voortgang)||0;const st=(r.fbk&&r.fbk.stappen)||{};const open=Object.values(st).filter(x=>x&&x.status==='aanpassen').length,okc=Object.values(st).filter(x=>x&&x.status==='ok').length;const lmn=lm?[]:lmNames(r.id);
-      return'<tr><td class="c-person"><div class="person">'+avatar(r)+'<div><b>'+esc(r.naam)+'</b> '+stadPill(r)+aiPill(r)+trPill(r)+codeCell(r)+(lmn.length?'<small>Leermeester: '+esc(lmn.join(', '))+'</small>':'')+'</div></div></td>'+(showTh?'<td data-l="Theorie">'+((LEER_LIVE||(r.stad||'amsterdam')!=='amsterdam')?thCell(r):'<span class="note">–</span>')+'</td>':'')+'<td data-l="Casus"><div class="row nw" style="gap:6px"><div class="pbar"><span style="width:'+v+'%"></span></div><span class="num">'+v+'%</span></div><small class="note">'+esc(r.cas?'Bijgewerkt '+ago(r.cas.bijgewerkt):'Nog niet begonnen')+'</small></td><td data-l="Status" class="c-status">'+stPill(r.status)+(open?'<span class="pill acc">'+open+(open===1?' aanpassing':' aanpassingen')+'</span>':okc?'<span class="pill ok">'+okc+' akkoord</span>':'')+'</td>'+(trajectZichtbaar()?'<td data-l="Traject" class="c-traject">'+trCell(r)+'</td>':'')+'<td class="c-act"><div class="acts"><button type="button" class="btn sm primary" data-dact="open" data-id="'+esc(r.id)+'">Openen</button>'+(lm?'':'<button type="button" class="btn sm soft amore" data-dact="menu" data-id="'+esc(r.id)+'" aria-haspopup="menu" aria-label="Meer acties voor '+esc(r.naam)+'" title="Meer acties">⋯</button>')+'</div></td></tr>'}).join('')+'</tbody></table></div>':'<p class="note">'+(q?'Geen kandidaten gevonden voor “'+esc(APP.dashQ.trim())+'”'+(map!=='alle'?' in de map '+STAD_NAAM[map]:'')+'.':map!=='alle'&&!kand.length?'De map '+STAD_NAAM[map]+' is nog leeg.':'')+(q||(map!=='alle'&&!kand.length)?'':(lm?(f==='actief'&&!kand.length?'Er zijn nog geen kandidaten aan je gekoppeld. Een medewerker van Flagship Academy kan kandidaten aan je koppelen.':'Geen kandidaten in deze lijst.'):(f==='actief'&&!kand.length?'Nog geen kandidaten. Klik op “Kandidaat toevoegen” om te beginnen.':'Geen kandidaten in deze lijst.')))+'</p>'}
+      return'<tr><td class="c-person"><div class="person">'+avatar(r)+'<div><b>'+esc(r.naam)+'</b> '+stadPill(r)+aiPill(r)+trPill(r)+codeCell(r)+(lmn.length?'<small>Leermeester: '+esc(lmn.join(', '))+'</small>':'')+'</div></div></td>'+(showTh?'<td data-l="Theorie">'+((LEER_LIVE||(r.stad||'amsterdam')!=='amsterdam')?thCell(r):'<span class="note">–</span>')+'</td>':'')+'<td data-l="Casus"><div class="row nw" style="gap:6px"><div class="pbar"><span style="width:'+v+'%"></span></div><span class="num">'+v+'%</span></div>'+stapVlakken(r)+'<small class="note">'+esc(r.cas?'Bijgewerkt '+ago(r.cas.bijgewerkt):'Nog niet begonnen')+'</small></td><td data-l="Status" class="c-status">'+stPill(r.status)+versiePill(r)+(open?'<span class="pill acc">'+open+(open===1?' aanpassing':' aanpassingen')+'</span>':okc?'<span class="pill ok">'+okc+' akkoord</span>':'')+'</td>'+(trajectZichtbaar()?'<td data-l="Traject" class="c-traject">'+trCell(r)+'</td>':'')+'<td class="c-act"><div class="acts"><button type="button" class="btn sm primary" data-dact="open" data-id="'+esc(r.id)+'">Openen</button>'+(lm?'':'<button type="button" class="btn sm soft amore" data-dact="menu" data-id="'+esc(r.id)+'" aria-haspopup="menu" aria-label="Meer acties voor '+esc(r.naam)+'" title="Meer acties">⋯</button>')+'</div></td></tr>'}).join('')+'</tbody></table></div>':'<p class="note">'+(q?'Geen kandidaten gevonden voor “'+esc(APP.dashQ.trim())+'”'+(map!=='alle'?' in de map '+STAD_NAAM[map]:'')+'.':map!=='alle'&&!kand.length?'De map '+STAD_NAAM[map]+' is nog leeg.':'')+(q||(map!=='alle'&&!kand.length)?'':(lm?(f==='actief'&&!kand.length?'Er zijn nog geen kandidaten aan je gekoppeld. Een medewerker van Flagship Academy kan kandidaten aan je koppelen.':'Geen kandidaten in deze lijst.'):(f==='actief'&&!kand.length?'Nog geen kandidaten. Klik op “Kandidaat toevoegen” om te beginnen.':'Geen kandidaten in deze lijst.')))+'</p>'}
   h+=lm?'<div class="info"><b>Zo werkt het</b><ol><li>'+((APP.lmGeb&&APP.lid&&(APP.lmGeb[APP.lid.id]||[]).length)?'Je ziet alle kandidaten uit '+esc(APP.lmGeb[APP.lid.id].map(s=>STAD_NAAM[s]).join(' en '))+', en de kandidaten die een medewerker los aan je heeft gekoppeld. Nieuwe kandidaten uit dat gebied verschijnen vanzelf.':'Je ziet de kandidaten die een medewerker aan je heeft gekoppeld.')+lmMijnGroepenTxt()+'</li><li>Klik op <b>Openen</b> om de casus te bekijken. Bij elke stap kun je feedback geven: <b>Akkoord</b> of <b>Aanpassen</b>, met een toelichting.</li><li>De kandidaat ziet je feedback direct. Met <b>Feedback mailen</b> stuur je een samenvatting.</li></ol></div></div>'
     :'<div class="info"><b>Zo werkt het</b><ol><li>Klik op <b>Kandidaat toevoegen</b> en vul de naam in. Je krijgt een uitnodigingscode en een bericht om te versturen.</li><li>De kandidaat opent de website, kiest <b>Account aanmaken</b> en vult de code in. Elke code werkt één keer.</li>'+(LEER_LIVE?(LEER_GATE?'<li>De kandidaat begint in de <b>leeromgeving</b>. Na de eindtoets gaat de casus open. Klik op de theorie-voortgang om details te zien of de casus eerder vrij te geven.</li>':'<li>De kandidaat begint in de <b>leeromgeving</b> en kan meteen naar de casus. Klik op de theorie-voortgang om per hoofdstuk de scores te zien.</li>'):'')+'<li>Zet kandidaten in een <b>groep</b> met een datum voor de generale en het examen (menu <b>Examengroepen</b>), of geef iemand via <b>⋯</b> → <b>Traject en datums</b> een eigen datum. Casus en vrijstelling moeten een week voor de generale rond zijn. Onder <b>Voortgang → Actie nodig</b> zie je wie achterloopt. '+(TRAJECT_KANDIDAAT?'De kandidaat ziet zijn deadlines en een waarschuwing in de leeromgeving.':'Kandidaten en leermeesters zien dit nog niet; in de voorbeeld-leeromgeving zie je hoe het voor kandidaten wordt.')+'</li><li>Een <b>leermeester</b> ziet alleen de kandidaten die je koppelt. Onder <b>Team</b> klik je op een vaargebied (bijvoorbeeld <b>Groningen</b>): de leermeester ziet dan alle kandidaten uit dat gebied, ook nieuwe. Met <b>Losse kandidaten</b> koppel je daarnaast losse kandidaten, en bij <b>Examengroepen</b> koppel je een leermeester aan een hele groep. Hij kan hun casus bekijken en feedback geven, maar niets wijzigen of beheren.</li>'+(cvoAan()?'<li>CVO van een schip nodig? Ga naar <b>Hulpmiddelen</b> → <b>CVO’s van de schepen</b>. Leermeesters en kandidaten uit Amsterdam kunnen er ook bij.</li>':'')+'<li>Wachtwoord vergeten? Klik bij de kandidaat op <b>⋯</b> → <b>Nieuwe code</b>. Het oude account vervalt, de casus blijft bewaard.</li><li>Geslaagd? Klik op <b>⋯</b> → <b>Markeren als geslaagd</b>. De kandidaat ziet dan alleen nog een felicitatiescherm en kan de casus downloaden. Met <b>Verwijderen</b> wis je de casus, de feedback, de foto’s en het account definitief.</li><li>Privacyverklaring, AI-feedback, opslag en back-up regel je bij <b>Instellingen</b>.</li></ol></div></div>';
   $('#dash').innerHTML=h}
@@ -1582,7 +1625,7 @@ async function renameLid(r){const y=await modalBox('Naam wijzigen','Pas de naam 
   toast('Naam gewijzigd in '+naam);if(APP.lid&&r.id===APP.lid.id){APP.lid.naam=naam;renderTop()}loadRoster()}
 /* actiemenu (⋯) in het overzicht */
 function closeAmenu(){const m=$('#amenu');if(m)m.remove()}
-function openAmenu(btn,r){closeAmenu();const me=APP.lid&&r.id===APP.lid.id;const items=[['naam','Naam wijzigen']];if(r.rol==='kandidaat'){items.push(['traject','Traject en datums']);if(APP.isStaff)items.push(['sjabloon','Leeromgeving en trainingen']);items.push(['pdf','PDF van de casus downloaden']);if((APP.cbrAll||{})[r.id])items.push(['cbr','CBR-bevestiging bekijken']);if(aiAan()&&APP.isStaff&&r.cas)items.push(['aivb',(APP.aiVoorbeeld||{})[r.id]?'Niet meer als voorbeeldcasus gebruiken':'Als voorbeeldcasus voor de AI gebruiken'])}
+function openAmenu(btn,r){closeAmenu();const me=APP.lid&&r.id===APP.lid.id;const items=[['naam','Naam wijzigen']];if(r.rol==='kandidaat'){items.push(['traject','Traject en datums']);if(APP.isStaff)items.push(['sjabloon','Leeromgeving en trainingen']);items.push(['pdf','PDF van de casus downloaden']);if(APP.d23!==false)items.push(['versies','Versies bekijken']);if((APP.cbrAll||{})[r.id])items.push(['cbr','CBR-bevestiging bekijken']);if(aiAan()&&APP.isStaff&&r.cas)items.push(['aivb',(APP.aiVoorbeeld||{})[r.id]?'Niet meer als voorbeeldcasus gebruiken':'Als voorbeeldcasus voor de AI gebruiken'])}
   if(r.rol==='kandidaat'){if(r.status!=='geslaagd')items.push(['geslaagd','Markeren als geslaagd']);else items.push(['terug','Geslaagd ongedaan maken']);items.push(['stad','Vaargebied wijzigen']);if(r.user_id)items.push(['newcode','Nieuwe code (wachtwoord vergeten)']);else if(r.code)items.push(['code','Code en bericht tonen'])}
   else if(!me){if(r.user_id)items.push(['newcode','Nieuwe code (wachtwoord vergeten)']);else if(r.code)items.push(['code','Code en bericht tonen'])}
   if(!me)items.push(['remove','Verwijderen','danger']);
@@ -1605,6 +1648,7 @@ $('#dash').addEventListener('click',async e=>{if(!e.target.closest('[data-dact="
   else if(a==='naam'&&r)renameLid(r);
   else if(a==='traject'&&r)editTraject(r);
   else if(a==='pdf'&&r)casusPdf(r);
+  else if(a==='versies'&&r)versiesOpen(r);
   else if(a==='cbr'&&r)cbrBekijk(r.id,r.naam);
   else if(a==='aivb'&&r)aiVoorbeeldZetten(r);
   else if(a==='sjabloon'&&r)sjKiesVoor(r);
@@ -2200,14 +2244,14 @@ async function editTraject(r){const t=traject(r),gs=(APP.groepen||[]).slice().so
   const g=t.g;const body='<div class="tjedit"><div class="field"><label for="tjGroep">Groep</label><select id="tjGroep"><option value="">Geen groep</option>'+gs.map(x=>'<option value="'+esc(x.id)+'"'+(x.id===r.groep_id?' selected':'')+'>'+esc(x.naam)+' · '+STAD_NAAM[x.stad]+(x.examen_op?' · examen '+esc(dFmt(dParse(x.examen_op))):'')+'</option>').join('')+'</select><small class="note">De kandidaat krijgt de datums van de groep, tenzij je hieronder een eigen datum invult.</small></div>'+
     '<div class="grid2">'+dIn('tjEx','Eigen examendatum',r.examen_op,g&&g.examen_op?'Groep: '+esc(dFmt(dParse(g.examen_op))):'')+dIn('tjGen','Eigen datum generale',r.generale_op,g&&g.generale_op?'Groep: '+esc(dFmt(dParse(g.generale_op))):'')+'</div>'+
     (t.c.vrij?'<h3 class="tjh">Vrijstelling vaardagen</h3><label class="kopt"><input type="checkbox" id="tjNodig"'+(r.vrij_nodig!==false?' checked':'')+'> <span>Deze kandidaat heeft een vrijstelling van vaardagen nodig</span></label>'+
-    '<div id="tjStappen">'+stap('tjV','Flagship: vaartijdenformulier en werkgeversverklaring gemaild',r.vrij_verstuurd_op)+stap('tjU','Kandidaat: vrijstelling aangevraagd bij het CBR',r.vrij_geupload_op)+stap('tjR','Geregistreerd bij het CBR (bevestiging ontvangen)',r.vrij_geregistreerd_op)+'</div>'+((APP.cbrAll||{})[r.id]?'<p class="note cbrnote">CBR-bevestiging geüpload door de kandidaat op '+esc(dFmt(dParse(APP.cbrAll[r.id].geupload)))+': <b>'+esc(APP.cbrAll[r.id].naam)+'</b> <button type="button" class="linkbtn" id="tjCbr">Bekijken</button></p>':''):'')+
+    vrijEditHtml(r)+'<div id="tjStappen">'+stap('tjV','Flagship: vaartijdenformulier en werkgeversverklaring gemaild',r.vrij_verstuurd_op)+stap('tjU','Kandidaat: vrijstelling aangevraagd bij het CBR',r.vrij_geupload_op)+stap('tjR','Geregistreerd bij het CBR (bevestiging ontvangen)',r.vrij_geregistreerd_op)+'</div>'+((APP.cbrAll||{})[r.id]?'<p class="note cbrnote">CBR-bevestiging geüpload door de kandidaat op '+esc(dFmt(dParse(APP.cbrAll[r.id].geupload)))+': <b>'+esc(APP.cbrAll[r.id].naam)+'</b> <button type="button" class="linkbtn" id="tjCbr">Bekijken</button></p>':''):'')+
     (t.extra.length?'<h3 class="tjh">Stappen '+esc(STAD_NAAM[r.stad||'amsterdam']||'')+'</h3><div id="tjExtra">'+t.extra.map(x=>stap('tjX_'+x.id,(x.wie==='flagship'?'Flagship: ':'Kandidaat: ')+esc(x.titel)+(x.dl?' <small>(uiterlijk '+esc(dFmt(x.dl))+')</small>':''),x.op?dIso(x.op):'')).join('')+'</div>':'')+
     (t.exam?'<p class="note">Deadline casus: <b>'+esc(dFmt(t.casusDl,1))+'</b>, '+termTxt(t.c.casusDagen)+' voor '+(t.basisGen?'de generale':t.c.basis==='examen'?'het examen':'het examen (er is nog geen generale-datum)')+'.'+(t.c.vrij?' Vrijstelling geregistreerd uiterlijk '+esc(dFmt(t.vrijDl))+'. Formulieren mailen uiterlijk '+esc(dFmt(t.verstuurDl))+'.':'')+'</p>':'<p class="note">Vul een examendatum in (of kies een groep met een datum), dan rekent het systeem de deadlines uit.</p>')+'</div>';
   const y=await modalBox('Traject van '+r.naam,'',body,'Opslaan','Annuleren',()=>{
     $$('#tjStappen .tjstap, #tjExtra .tjstap').forEach(s=>{const c=s.querySelector('input[type=checkbox]'),d=s.querySelector('input[type=date]');c.addEventListener('change',()=>{if(c.checked&&!d.value)d.value=dIso(dToday());if(!c.checked)d.value=''});d.addEventListener('change',()=>{c.checked=!!d.value})});
-    const cb=$('#tjCbr');if(cb)cb.addEventListener('click',()=>{$('#modalNo').click();setTimeout(()=>cbrBekijk(r.id,r.naam),60)});const n=$('#tjNodig');if(n){const upd=()=>{$('#tjStappen').classList.toggle('dim',!n.checked)};n.addEventListener('change',upd);upd()}$('#tjGroep').focus()});
+    const cb=$('#tjCbr');if(cb)cb.addEventListener('click',()=>{$('#modalNo').click();setTimeout(()=>cbrBekijk(r.id,r.naam),60)});const n=$('#tjNodig');if(n){const upd=()=>{$('#tjStappen').classList.toggle('dim',!n.checked)};n.addEventListener('change',upd);upd()}vrijEditKoppel();$('#tjGroep').focus()});
   if(!y)return;const v=id=>{const el=$('#'+id);return el&&el.value?el.value:null};
-  const patch={groep_id:v('tjGroep'),examen_op:v('tjEx'),generale_op:v('tjGen')};if($('#tjNodig'))Object.assign(patch,{vrij_nodig:$('#tjNodig').checked,vrij_verstuurd_op:v('tjV'),vrij_geupload_op:v('tjU'),vrij_geregistreerd_op:v('tjR')});
+  const patch={groep_id:v('tjGroep'),examen_op:v('tjEx'),generale_op:v('tjGen')};if($('#tjNodig'))Object.assign(patch,{vrij_nodig:$('#tjNodig').checked,vrij_verstuurd_op:v('tjV'),vrij_geupload_op:v('tjU'),vrij_geregistreerd_op:v('tjR')});{const vx=vrijEditLees(r);if(vx)Object.assign(patch,vx)}
   if(t.extra.length){const st=Object.assign({},r.stappen||{});t.extra.forEach(x=>{const d=v('tjX_'+x.id);if(d)st[x.id]=d;else delete st[x.id]});patch.stappen=st}
   const {error}=await APP.sb.from('leden').update(patch).eq('id',r.id);if(error){toast('Opslaan is mislukt: '+error.message,true);return}
   Object.assign(r,patch);toast('Traject van '+r.naam+' opgeslagen');renderDash();loadRoster()}
@@ -2291,11 +2335,7 @@ function mijnTraject(){const pv=isPreview();if(!pv&&(!TRAJECT_KANDIDAAT||APP.isS
   if(t.gen)items.push([t.gen,item(t.gen<today?'done':'open','Generale repetitie',esc(dFmt(t.gen,1)),t.gen<today?'Geweest.':cap(overTxt(dDiff(t.gen)))+'.')]);
   items.push([t.casusDl,item(pst(t.casusOk,t.casusDl),'Casus inleveren','uiterlijk '+esc(dFmt(t.casusDl,1)),t.casusOk?'Ingeleverd. Goed bezig!':cap(termTxt(t.c.casusDagen))+' voor je '+t.basisNaam+'. '+cap(dagenTxt(dDiff(t.casusDl)))+'.',!t.casusOk&&casusOpen()?'<button type="button" class="btn sm primary" data-lact="casus">Naar je casus</button>':'')]);
   if(t.vrijNodig){const s=(ok,txt,datum,btn)=>'<li class="'+(ok?'ok':'')+'"><span aria-hidden="true">'+(ok?'✓':'○')+'</span><span>'+txt+(datum?' <small>'+esc(datum)+'</small>':'')+'</span>'+(btn||'')+'</li>';
-    const ver=dParse(r.vrij_verstuurd_op),up=dParse(r.vrij_geupload_op),reg=dParse(r.vrij_geregistreerd_op);
-    const stappen='<ol class="tj-stappen">'+s(!!ver,'Flagship mailt je het vaartijdenformulier en de werkgeversverklaring.',ver?'verstuurd op '+dFmt(ver):'nog niet verstuurd')+
-      s(!!(up||reg),'Vraag in de webshop van het SAB je vaartijdverklaring aan: <b>Vaartijdenverklaring</b> → <b>Aanvraagverklaring vaartijd open rondvaartboot</b> → kies loondienst of zzp. Na goedkeuring krijg je hem thuis.','')+
-      s(!!up,'Vul op cbr.nl het <a href="https://www.cbr.nl/nl/service/nl/formulier/aanvraagformulier-vrijstelling-praktijktoetsen-1-en-2-schipper-open-rondvaartboot-beperkt-vaargebied" target="_blank" rel="noopener">aanvraagformulier vrijstelling praktijktoetsen 1 en 2</a> in en mail het met je SAB-vaartijdverklaring naar het CBR.',up?'gemeld op '+dFmt(up):'',reg?'':up?'<button type="button" class="linkbtn" data-lact="tj" data-stap="geupload" data-aan="0">Ongedaan maken</button>':'<button type="button" class="btn sm'+(ver?' primary':'')+'" data-lact="tj" data-stap="geupload" data-aan="1">Ik heb hem aangevraagd</button>')+
-      s(!!reg,'Het CBR mailt je het besluit. Dat duurt maximaal 6 weken. '+(APP.cbrNiet?'':'Upload de bevestiging van het CBR hier: de pdf, of de mail als pdf of schermafbeelding.'),reg?'gemeld op '+dFmt(reg):'',cbrKnop(reg,up))+'</ol>';
+    const stappen=vrijChecklist(r,pv);
     items.push([t.vrijDl,item(pst(t.vrijOk,t.vrijDl),'Vrijstelling vaardagen','uiterlijk '+esc(dFmt(t.vrijDl,1)),t.vrijOk?'Geregistreerd bij het CBR.':'Moet '+termTxt(t.c.vrijDagen)+' voor je '+t.basisNaam+' bij het CBR geregistreerd staan. Het CBR doet er tot 6 weken over, dus begin op tijd.',stappen)])}
   t.extra.filter(x=>x.dl).forEach(x=>items.push([x.dl,item(pst(!!x.op,x.dl),esc(x.titel),'uiterlijk '+esc(dFmt(x.dl,1)),x.op?'Afgerond op '+esc(dFmt(x.op))+'.':(x.wie==='flagship'?'Dit regelt Flagship. ':'')+cap(dagenTxt(dDiff(x.dl)))+'.')]));
   items.push([t.exam,item(t.exam<today?'done':'open','Examen praktijktoets 3',esc(dFmt(t.exam,1)),t.exam<today?'Geweest.':cap(overTxt(dDiff(t.exam)))+'.')]);
@@ -2327,12 +2367,13 @@ function renderVoortgang(){const st=STADS.includes(APP.vgMap)?APP.vgMap:'alle';A
   let h='<div class="dash-in vg"><div class="row" style="justify-content:space-between;align-items:flex-end"><div><div class="eyebrow">Medewerkers</div><h1>Voortgang</h1></div></div>';
   const FOLDER='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2h8.4A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>';
   h+='<div class="dbar"><div class="folders" role="tablist" aria-label="Vaargebied">'+[['alle','Alle vaargebieden',kandAll.length]].concat(STADS.map(c=>[c,STAD_NAAM[c]||c,kandAll.filter(r=>(r.stad||'amsterdam')===c).length])).map(x=>'<button type="button" role="tab" class="folder'+(st===x[0]?' on':'')+'" aria-selected="'+(st===x[0])+'" data-vgmap="'+esc(x[0])+'">'+(x[0]==='alle'?'':FOLDER)+'<span>'+esc(x[1])+'</span><b>'+x[2]+'</b></button>').join('')+'</div></div>';
-  const tabs=[['actie','Actie nodig',actie.length],['alle','Alle kandidaten',kand.length],['groepen','Groepen en datums',gs.length]].concat(st==='alle'?[]:[['instellingen','Termijnen en stappen',null]]);
+  const tabs=[['actie','Actie nodig',actie.length],['alle','Alle kandidaten',kand.length],['groepen','Groepen en datums',gs.length],['vrijstelling','Vrijstelling',kand.filter(r=>r.vrij_nodig!==false&&vrijKolommen(r)&&!vrijStand(r).klaar).length]].concat(st==='alle'?[]:[['instellingen','Termijnen en stappen',null]]);
   h+='<div class="tabs" role="tablist">'+tabs.map(x=>'<button type="button" role="tab" aria-selected="'+(f===x[0])+'" class="chip'+(f===x[0]?' on':'')+'" data-vgtab="'+x[0]+'">'+x[1]+(x[2]==null?'':' ('+x[2]+')')+'</button>').join('')+'</div>';
   if(st==='alle'&&f!=='groepen')h+='<p class="note">Kies een vaargebied om de termijnen en stappen van dat gebied aan te passen.</p>';
   if(f==='actie'||f==='alle'){const list=f==='actie'?actie:kand.slice().sort((a,b)=>{const x=traject(a).exam,y=traject(b).exam;return((x?x.getTime():Infinity)-(y?y.getTime():Infinity))||a.naam.localeCompare(b.naam)});
     h+=list.length?'<div class="tbl-wrap"><table class="tbl dtbl"><thead><tr><th>Kandidaat</th><th>Generale</th><th>Examen</th><th>Traject</th></tr></thead><tbody>'+list.map(vgRij).join('')+'</tbody></table></div>':'<p class="note">'+(f==='actie'?'Er is nu niets dat aandacht nodig heeft.':'Geen actieve kandidaten.')+'</p>'}
   else if(f==='groepen')h+=groepenView('',st);
+  else if(f==='vrijstelling')h+=vrijOverzicht(kand);
   else h+=vgInstellingen(st);
   $('#dash').innerHTML=h+'</div>'}
 function vgInstellingen(st){const g=gebiedVan(st);if(!g)return'<p class="note">De instellingen voor dit vaargebied zijn nog niet beschikbaar. De database moet eerst worden bijgewerkt (migratie 015).</p>';const d=vgDraft(st);
@@ -2893,7 +2934,7 @@ async function aiVoorbeeldZetten(r){const aan=!APP.aiVoorbeeld[r.id];
 /* ---------- instellingen (alleen medewerkers): privacyverklaring, AI, opslag en back-up ----------
    Alles op deze pagina staat in de tabel instellingen (database-update 022). Zo kan een medewerker
    de privacyverklaring publiceren en AI-conceptfeedback aan- of uitzetten zonder de code aan te passen. */
-APP.inst={privacy:{},ai:{},opslag:{}};APP.instDb=null;APP.instX={};
+APP.inst={privacy:{},ai:{},opslag:{},vrijstelling:{},mail:{},herinnering:{},cbr:{}};APP.instDb=null;APP.instX={};
 const PV_VELDEN=[['datum','Versiedatum','date',''],['adres','Adres van Flagship Academy','text','Straat 1, 1000 AA Amsterdam'],['kvk','KvK-nummer','text','12345678'],['email','E-mailadres voor vragen over gegevens','email','privacy@voorbeeld.nl'],['hosting','Hostingpartij van de website','text','bijvoorbeeld GitHub of Flagship'],['maildienst','Maildienst voor feedback-mails','text','bijvoorbeeld Microsoft 365'],['termijn','Bewaartermijn na de opleiding','text','bijvoorbeeld 12 maanden']];
 const pvCompleet=()=>PV_VELDEN.every(v=>String((APP.inst.privacy||{})[v[0]]||'').trim());
 function privacyLive(){return!!(APP.instDb&&APP.inst.privacy&&APP.inst.privacy.gepubliceerd&&pvCompleet())}
@@ -2902,7 +2943,7 @@ const PV_KNOP='<button type="button" class="linkbtn" data-lact="privacy">Privacy
 function pvLinkZet(){$$('.pvslot').forEach(el=>{el.innerHTML=privacyLive()?' '+PV_KNOP:''})}
 async function instLoad(){if(!APP.sb)return;const {data,error}=await APP.sb.from('instellingen').select('sleutel,waarde');
   if(error){if(dbOntbreekt(error))APP.instDb=false;return}
-  APP.instDb=true;const o={privacy:{},ai:{},opslag:{}};(data||[]).forEach(r=>{if(o[r.sleutel])o[r.sleutel]=r.waarde||{}});APP.inst=o;pvLinkZet()}
+  APP.instDb=true;const o={privacy:{},ai:{},opslag:{},vrijstelling:{},mail:{},herinnering:{},cbr:{}};(data||[]).forEach(r=>{if(o[r.sleutel])o[r.sleutel]=r.waarde||{}});APP.inst=o;pvLinkZet()}
 async function instSave(sleutel,waarde){const {error}=await APP.sb.from('instellingen').upsert({sleutel,waarde,bijgewerkt:new Date().toISOString(),bijgewerkt_door:APP.uid});
   if(error){toast('Opslaan is mislukt: '+(error.message||''),true);return false}APP.inst[sleutel]=waarde;return true}
 const fmtMB=b=>{b=+b||0;return b>=1048576?(b/1048576).toFixed(b>=10485760?0:1).replace('.',',')+' MB':Math.max(b?1:0,Math.round(b/1024))+' kB'};
@@ -2952,6 +2993,7 @@ function renderInstellingen(){const el=$('#dash');const p=APP.inst.privacy||{},a
       '<div class="row instrow"><button type="submit" class="btn">Termijn opslaan</button><button type="button" class="btn danger" data-inst="opruimen"'+(o.weg_fotos+o.weg_cbr?'':' disabled')+'>Nu opruimen</button></div></form>'+
       '<p class="note">'+(o.weg_fotos+o.weg_cbr?'Nu op te ruimen: '+o.weg_fotos+' foto’s en '+o.weg_cbr+' CBR-bevestiging'+(o.weg_cbr===1?'':'en')+' van '+o.weg_kandidaten+' kandida'+(o.weg_kandidaten===1?'at':'ten')+' ('+fmtMB(o.weg_bytes)+').':'Er valt nu niets op te ruimen.')+' Opruimen wist alleen foto’s en CBR-bevestigingen van kandidaten die langer dan '+mnd+' maanden geleden zijn geslaagd. De casus zelf, de feedback en het account blijven staan.</p>'}
   h+='</section>';
+  h+=vrijInstSectie();
   /* back-up */
   h+='<section class="lsec" id="instBackup"><div class="lsec-h"><h2>Back-up</h2></div><p class="note">Download alle gegevens uit de database als één bestand: kandidaten, casussen, foto’s, feedback, theorie, groepen en instellingen. Bewaar het bestand op een veilige plek; er staan persoonsgegevens in. Wachtwoorden zitten er niet in.</p>'+
     '<div class="row instrow"><button type="button" class="btn primary" data-inst="backup">Back-up downloaden</button><span class="note" id="instBackupStatus" role="status"></span></div></section>';
@@ -2997,6 +3039,210 @@ function videoTegels(){return Object.keys(VIDEOS).map(k=>'<button type="button" 
 /* blok Hulpmiddelen op de startpagina van de leeromgeving; sor=true: ook de filmpjes over het SOR-traject */
 function leerHulpSec(sor){const t=(sor?videoTegels():'')+(cvoAan()?'<button type="button" class="ltile" data-top="cvo"><span class="ltile-i" aria-hidden="true">📄</span><span class="ltile-t"><b>CVO’s van de schepen</b><span>Pagina 2 van het certificaat van onderzoek downloaden, en van sommige schepen het volledige CVO</span></span><span class="ltile-go" aria-hidden="true">→</span></button>':'');
   return t?'<section class="lsec"><div class="lsec-h"><h2>Hulpmiddelen</h2></div><div class="ltiles">'+t+'</div></section>':''}
+/* ---------- dossier van de casus (database-update 023) ----------
+   1. versiegeschiedenis (casus_versies): bij inleveren, feedback en eindcontrole een momentopname, plus vergelijken
+   2. feedbackbibliotheek (feedback_blokken): standaardfeedback per stap kiezen, en veelgemaakte punten als aandachtspunt voor kandidaten
+   3. status per stap (casussen.stap_status) voor het overzicht Kandidaten
+   7. vrijstellingschecklist met werkvorm (leden.werkvorm, leden.vrij_stappen)
+   Is update 023 nog niet uitgevoerd, dan werkt de site zoals voorheen en tonen deze onderdelen een melding. */
+APP.d23=null;/* null = nog niet bekend, true = update 023 aanwezig, false = ontbreekt */
+const d23Mist=e=>!!e&&(dbOntbreekt(e)||/PGRST202|Could not find the function|function .* does not exist/i.test(String(e.message||'')+' '+String(e.code||'')));
+const D23_MELDING='Dit werkt pas als database-update 023 is uitgevoerd in Supabase (SQL Editor).';
+
+/* status per stap, voor het overzicht: done (af), part (deels), todo (leeg) */
+function stapStatusNu(C){C=C||checks();const o={};STEPS.forEach(s=>{if(s.id==='controle')return;const cs=C.filter(c=>c.step===s.id);const ok=cs.filter(c=>c.ok).length;o[s.id]=!cs.length?'todo':ok===cs.length?'done':ok?'part':'todo'});return o}
+/* medewerker of leermeester opent een casus zonder (actuele) status per stap: één keer bijwerken */
+async function stapStatusBijwerken(id,oud){if(APP.d23===false||APP.role!=='staff'||!APP.isStaff||!APP.exists)return;const nu=stapStatusNu();if(oud&&stableStr(oud)===stableStr(nu))return;
+  const {error}=await APP.sb.from('casussen').update({stap_status:nu}).eq('kandidaat_id',id);if(error&&d23Mist(error))APP.d23=false}
+
+/* ---------- 1. versies ---------- */
+const VERSIE_AANL={inlevering:'Ingeleverd',feedback:'Feedback gegeven',eindcontrole:'Eindcontrole',handmatig:'Handmatig vastgelegd'};
+async function versieVastleggen(kid,aanleiding,stil){if(!APP.sb||!kid||APP.d23===false)return null;try{const {data,error}=await APP.sb.rpc('versie_vastleggen',{p_kandidaat:kid,p_aanleiding:aanleiding});
+    if(error){if(d23Mist(error))APP.d23=false;else if(!stil)toast('De versie kon niet worden vastgelegd: '+(error.message||''),true);return null}APP.d23=true;return data}catch(e){return null}}
+/* één rij per kandidaat voor het overzicht: aantal inleveringen en de laatste versie */
+function versieInfo(r){const vs=(APP.versies||{})[r.id]||[];const inl=vs.filter(v=>v.aanleiding==='inlevering');const laatsteInl=inl.length?inl[inl.length-1]:null;
+  const naInl=laatsteInl?vs.filter(v=>v.nummer>laatsteInl.nummer&&v.aanleiding!=='handmatig'):[];
+  return{n:vs.length,inleveringen:inl.length,klaarVoorControle:r.status==='ingeleverd'&&!!laatsteInl&&!naInl.length,laatste:vs.length?vs[vs.length-1]:null}}
+const STAP_SLEUTELS={kandidaat:['kandidaat','opstap','schip','waterstand','snelheid','manTijd','toelichting.waterstand'],route:['route'],bruggen:['brughoogtes','toelichting.brughoogte'],aandacht:['aandacht'],borden:['borden'],manoeuvres:['manoeuvres'],
+  marifoon:['meldpunten','toelichting.mariWaarom','toelichting.mariWaar','toelichting.calamiteit'],teksten:['teksten'],veiligheid:['veiligheid'],milieu:['milieu']};
+const VELD_NAAM={kandidaat:'gegevens',opstap:'opstaplocatie',schip:'schip',waterstand:'waterstand',snelheid:'vaarsnelheid',manTijd:'tijd per manoeuvre',route:'route',brughoogtes:'brughoogtes',aandacht:'aandachtspunten',borden:'verkeerstekens',manoeuvres:'manoeuvres',meldpunten:'meldpunten',teksten:'teksten',veiligheid:'veiligheid',milieu:'milieu',toelichting:'toelichting',
+  naam:'naam',geboortedatum:'geboortedatum',cbr:'CBR-relatienummer',lengte:'lengte',breedte:'breedte',hoogte:'hoogte',diepgang:'diepgang',pax:'passagiers',wps:'routepunten',motivatie:'motivatie',eenrichting:'eenrichtingsverkeer',welkomNL:'welkomstwoord (NL)',welkomEN:'welkomstwoord (EN)',slotNL:'slotwoord (NL)',slotEN:'slotwoord (EN)',bez:'bezienswaardigheden',
+  tekst:'beschrijving',titel:'titel',uitleg:'uitleg',locatie:'locatie',pos:'plek op de kaart',melding:'melding',maatregelen:'vraag 12',elektrisch:'vraag 13',nul:'vraag 14',ontw:'vraag 15',vesten:'reddingsvesten',vestenLoc:'plaats reddingsvesten',boeien:'reddingsboeien',picto:'pictogram',blusType:'type blusser',werking:'blussende werking',peil:'streefpeil',h:'doorvaarthoogte',
+  keren:'keren',aanmeren:'aanmeren',vijfLengtes:'vijf scheepslengtes achteruit',mariWaarom:'3a',mariWaar:'3b',calamiteit:'4a',brughoogte:'brughoogtes (toelichting)',cat:'categorie',foto:'foto',nl:'Nederlands',en:'Engels'};
+const veldNaam=k=>VELD_NAAM[k]||k;
+const kort=v=>{if(v==null||v==='')return'(leeg)';if(typeof v==='string'){const s=v.replace(/\s+/g,' ').trim();return s.length>90?s.slice(0,88)+'…':s}if(typeof v==='number'||typeof v==='boolean')return String(v);if(Array.isArray(v))return v.length+' item'+(v.length===1?'':'s');return'(gegevens)'};
+const pad=(o,p)=>p.split('.').reduce((x,k)=>x==null?undefined:x[k],o);
+/* verschillen tussen twee waarden, als lijst regels [soort, omschrijving] */
+function verschil(a,b,naam,out,diepte){diepte=diepte||0;if(stableStr(a)===stableStr(b))return out;
+  if(Array.isArray(a)||Array.isArray(b)){const A=Array.isArray(a)?a:[],B=Array.isArray(b)?b:[];
+    if(naam==='routepunten'||A.some(x=>Array.isArray(x))||B.some(x=>Array.isArray(x))){out.push(['gewijzigd',naam+': '+A.length+' → '+B.length+' punten']);return out}
+    const sleutel=x=>x&&typeof x==='object'&&x.id!=null?String(x.id):null;
+    if(A.concat(B).every(x=>sleutel(x)!=null)){const mA=new Map(A.map(x=>[sleutel(x),x])),mB=new Map(B.map(x=>[sleutel(x),x]));let erbij=0,weg=0;const gew=[];
+      mB.forEach((x,k)=>{if(!mA.has(k))erbij++;else if(stableStr(mA.get(k))!==stableStr(x))gew.push(x)});mA.forEach((x,k)=>{if(!mB.has(k))weg++});
+      if(erbij)out.push(['toegevoegd',naam+': '+erbij+' toegevoegd']);if(weg)out.push(['verwijderd',naam+': '+weg+' verwijderd']);
+      gew.slice(0,6).forEach(x=>{const o=mA.get(sleutel(x));const sub=[];verschil(o,x,'',sub,diepte+1);out.push(['gewijzigd',naam+(x.titel?' “'+kort(x.titel)+'”':'')+': '+sub.map(s=>s[1]).join('; ')])});
+      if(gew.length>6)out.push(['gewijzigd',naam+': nog '+(gew.length-6)+' gewijzigd']);return out}
+    if(A.length!==B.length)out.push([B.length>A.length?'toegevoegd':'verwijderd',naam+': '+A.length+' → '+B.length]);else out.push(['gewijzigd',naam+' aangepast']);return out}
+  if(a&&b&&typeof a==='object'&&typeof b==='object'&&diepte<3){new Set(Object.keys(a).concat(Object.keys(b))).forEach(k=>{if(k==='id')return;verschil(a[k],b[k],(naam?naam+' › ':'')+veldNaam(k),out,diepte+1)});return out}
+  const leegA=a==null||a==='',leegB=b==null||b==='';
+  out.push([leegA?'toegevoegd':leegB?'verwijderd':'gewijzigd',(naam||'waarde')+(leegA?': '+kort(b):leegB?' leeggemaakt':': '+kort(a)+' → '+kort(b))]);return out}
+function versieVerschil(cA,cB){const per={};Object.keys(STAP_SLEUTELS).forEach(st=>{const out=[];STAP_SLEUTELS[st].forEach(p=>{const top=p.split('.').pop();verschil(pad(cA||{},p),pad(cB||{},p),veldNaam(top),out)});if(out.length)per[st]=out});return per}
+async function versiesOpen(r){if(!r)return;if(APP.d23===false){toast(D23_MELDING,true);return}
+  const {data,error}=await APP.sb.from('casus_versies').select('nummer,aanleiding,voortgang,gemaakt,gemaakt_door').eq('kandidaat_id',r.id).order('nummer');
+  if(error){if(d23Mist(error)){APP.d23=false;toast(D23_MELDING,true)}else toast(foutTekst(error,'Laden'),true);return}APP.d23=true;const vs=data||[];
+  const door=v=>v.gemaakt_door?(APP.staffNames[v.gemaakt_door]||(v.aanleiding==='inlevering'?r.naam:'')):'';
+  const lijst=vs.length?'<div class="tbl-wrap"><table class="tbl vstbl"><thead><tr><th>Versie</th><th>Moment</th><th>Voortgang</th><th>A</th><th>B</th></tr></thead><tbody>'+vs.map((v,i)=>'<tr><td><b>'+v.nummer+'</b> <span class="note">'+esc(VERSIE_AANL[v.aanleiding]||v.aanleiding)+'</span>'+(door(v)?'<small>'+esc(door(v))+'</small>':'')+'</td><td class="c-date">'+esc(fmtDate(v.gemaakt))+'</td><td class="num">'+(v.voortgang||0)+'%</td><td><input type="radio" name="vsA" value="'+v.nummer+'"'+(i===vs.length-2||(vs.length===1&&i===0)?' checked':'')+' aria-label="Versie '+v.nummer+' als A"></td><td><input type="radio" name="vsB" value="'+v.nummer+'"'+(i===vs.length-1?' checked':'')+' aria-label="Versie '+v.nummer+' als B"></td></tr>').join('')+
+    '<tr><td><b>Nu</b> <span class="note">huidige casus</span></td><td class="c-date">'+esc(r.cas&&r.cas.bijgewerkt?fmtDate(r.cas.bijgewerkt):'')+'</td><td class="num">'+((r.cas&&r.cas.voortgang)||0)+'%</td><td></td><td><input type="radio" name="vsB" value="nu" aria-label="Huidige casus als B"></td></tr></tbody></table></div>'
+    :'<p class="note">Er zijn nog geen versies. Een versie wordt vanzelf vastgelegd als de kandidaat inlevert, als er feedback wordt verstuurd en bij het markeren als geslaagd.</p>';
+  const body=lijst+'<div class="row vsrow">'+(vs.length?'<button type="button" class="btn sm primary" data-vs="vergelijk">Vergelijk A met B</button>':'')+'<button type="button" class="btn sm" data-vs="nu">Huidige stand vastleggen</button></div><div id="vsUit" aria-live="polite"></div>';
+  const card=$('#modal .modal-card');card.classList.add('wide');APP.vsFor=r;
+  await modalBox('Versies van '+r.naam,'Elke inlevering, feedbackronde en eindcontrole wordt bewaard. Kies twee versies om te zien wat er per stap is veranderd.',body,'Sluiten',null);card.classList.remove('wide');APP.vsFor=null}
+async function versieLaad(kid,nr){if(nr==='nu'){const {data}=await APP.sb.from('casussen').select('casus').eq('kandidaat_id',kid).maybeSingle();return data?{casus:data.casus,feedback:null,nummer:'nu'}:null}
+  const {data}=await APP.sb.from('casus_versies').select('nummer,casus,feedback,aanleiding,gemaakt').eq('kandidaat_id',kid).eq('nummer',nr).maybeSingle();return data}
+$('#modal').addEventListener('click',async e=>{const b=e.target.closest('[data-vs]');if(!b||!APP.vsFor)return;const r=APP.vsFor;
+  if(b.dataset.vs==='nu'){b.disabled=true;const n=await versieVastleggen(r.id,'handmatig');b.disabled=false;if(n){toast('Vastgelegd als versie '+n);$('#modalNo')&&$('#modalNo').click();await laadVersies();versiesOpen(r)}return}
+  const a=(document.querySelector('input[name="vsA"]:checked')||{}).value,bb=(document.querySelector('input[name="vsB"]:checked')||{}).value;const uit=$('#vsUit');
+  if(!a||!bb){uit.innerHTML='<p class="note">Kies een versie A en een versie B.</p>';return}if(a===bb){uit.innerHTML='<p class="note">Kies twee verschillende versies.</p>';return}
+  uit.innerHTML='<p class="note">Vergelijken…</p>';const [A,B]=await Promise.all([versieLaad(r.id,+a),versieLaad(r.id,bb==='nu'?'nu':+bb)]);if(!A||!B){uit.innerHTML='<p class="note">Een van de versies kon niet worden geladen.</p>';return}
+  const per=versieVerschil(A.casus,B.casus);const fbA=A.feedback||{};
+  const stappen=STEPS.filter(s=>s.id!=='controle');const n=Object.keys(per).length;
+  uit.innerHTML='<h3 class="vsh">Versie '+esc(String(A.nummer))+' → '+(B.nummer==='nu'?'huidige casus':'versie '+esc(String(B.nummer)))+'</h3>'+(n?'':'<p class="note">Geen verschillen in de casus.</p>')+
+    stappen.map(s=>{const d=per[s.id],f=fbA[s.id];if(!d&&!(f&&f.status==='aanpassen'))return'';
+      return'<section class="vsstap'+(d?' anders':'')+'"><div class="vsstap-h"><b>'+esc(s.t)+'</b>'+(d?'<span class="pill acc">'+d.length+' wijziging'+(d.length===1?'':'en')+'</span>':'<span class="pill unk">Niet gewijzigd</span>')+(f&&f.status?'<span class="pill '+(f.status==='ok'?'ok':'warn')+'">Feedback bij versie '+esc(String(A.nummer))+': '+(f.status==='ok'?'akkoord':'aanpassen')+'</span>':'')+'</div>'+
+        (f&&(f.tekst||'').trim()?'<p class="vsfb">'+esc(f.tekst)+'</p>':'')+(d?'<ul class="vslist">'+d.map(x=>'<li class="'+x[0]+'"><span>'+(x[0]==='toegevoegd'?'+':x[0]==='verwijderd'?'−':'~')+'</span>'+esc(x[1])+'</li>').join('')+'</ul>':'')+'</section>'}).join('')});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-versies]');if(!b)return;const id=b.dataset.versies;const r=(APP.roster||[]).find(x=>x.id===id)||{id,naam:APP.targetNaam||'de kandidaat',cas:{voortgang:APP.meta&&APP.meta.voortgang,bijgewerkt:APP.meta&&APP.meta.bijgewerkt}};versiesOpen(r)});
+async function laadVersies(){if(!APP.sb||APP.d23===false||!(APP.isStaff||APP.isLm))return;const {data,error}=await APP.sb.from('casus_versies').select('kandidaat_id,nummer,aanleiding,gemaakt').order('nummer');
+  if(error){if(d23Mist(error))APP.d23=false;return}APP.d23=true;const o={};(data||[]).forEach(v=>{(o[v.kandidaat_id]=o[v.kandidaat_id]||[]).push(v)});APP.versies=o}
+
+/* ---------- 2. feedbackbibliotheek ---------- */
+APP.fbb=null;
+async function fbbLaad(force){if(!APP.sb||APP.d23===false){APP.fbb=APP.fbb||[];return APP.fbb}if(APP.fbb&&!force)return APP.fbb;const {data,error}=await APP.sb.from('feedback_blokken').select('*').order('stap').order('titel');
+  if(error){if(d23Mist(error))APP.d23=false;APP.fbb=[];return[]}APP.d23=true;APP.fbb=data||[];return APP.fbb}
+const fbbVoor=(stap,gebied)=>(APP.fbb||[]).filter(b=>b.actief&&b.stap===stap&&(!b.gebied||b.gebied===gebied));
+/* keuzelijst onder het feedbackveld (medewerkers en leermeesters) */
+function fbbKeuze(stap){if(APP.role!=='staff')return'';const bs=fbbVoor(stap,APP.targetStad||CITY.id);
+  return'<div class="fbb row">'+(bs.length?'<label class="sr" for="fbb-'+stap+'">Standaardfeedback</label><select id="fbb-'+stap+'" data-fbb="'+stap+'"><option value="">Standaardfeedback invoegen…</option>'+bs.map(b=>'<option value="'+esc(b.id)+'">'+esc(b.titel)+'</option>').join('')+'</select>':'')+(APP.isStaff&&APP.d23!==false?'<button type="button" class="linkbtn" data-fbb-bewaar="'+stap+'">Bewaar als standaardfeedback</button>':'')+'</div>'}
+document.addEventListener('change',async e=>{const s=e.target.closest&&e.target.closest('select[data-fbb]');if(!s||!s.value)return;const stap=s.dataset.fbb,b=(APP.fbb||[]).find(x=>x.id===s.value);s.value='';if(!b)return;
+  const ta=document.querySelector('textarea[data-fb="'+stap+'"]');if(!ta)return;const oud=ta.value.replace(/\s+$/,'');ta.value=(oud?oud+'\n':'')+b.tekst;ta.dispatchEvent(new Event('input',{bubbles:true}));ta.focus();
+  const f=fbStep(stap);if(!f||!f.status)setFb(stap,{status:'aanpassen'});
+  if(APP.target){const {error}=await APP.sb.rpc('feedback_blok_gebruikt',{p_blok:b.id,p_kandidaat:APP.target});if(!error)b.gebruikt=(b.gebruikt||0)+1}});
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-fbb-bewaar]');if(!b||!APP.isStaff)return;const stap=b.dataset.fbbBewaar;const ta=document.querySelector('textarea[data-fb="'+stap+'"]');const tekst=((ta&&ta.value)||'').trim();
+  if(!tekst){toast('Schrijf eerst de feedback die je wilt bewaren.',true);return}fbbBewerk({stap,tekst,titel:'',gebied:null,als_controle:false,actief:true})});
+async function fbbBewerk(b){const nieuw=!b.id;const stappen=STEPS.filter(s=>s.id!=='controle'&&s.id!=='algemeen');
+  const body='<div class="field"><label for="fbbStap">Stap</label><select id="fbbStap">'+stappen.map(s=>'<option value="'+s.id+'"'+(s.id===b.stap?' selected':'')+'>'+esc(s.t)+'</option>').join('')+'</select></div>'+
+    '<div class="field"><label for="fbbTitel">Korte titel</label><input id="fbbTitel" maxlength="80" value="'+esc(b.titel||'')+'" placeholder="Bijvoorbeeld: Route te kort"></div>'+
+    '<div class="field"><label for="fbbTekst">Feedbacktekst</label><textarea id="fbbTekst" rows="5" maxlength="2000">'+esc(b.tekst||'')+'</textarea></div>'+
+    '<div class="field"><label for="fbbGebied">Vaargebied</label><select id="fbbGebied"><option value="">Alle vaargebieden</option>'+STADS.map(s=>'<option value="'+s+'"'+(s===b.gebied?' selected':'')+'>'+esc(STAD_NAAM[s]||s)+'</option>').join('')+'</select></div>'+
+    '<label class="kopt"><input type="checkbox" id="fbbControle"'+(b.als_controle?' checked':'')+'> <span><b>Ook als aandachtspunt tonen aan kandidaten</b><small>De kandidaat ziet de titel en tekst bij deze stap en bij Controle. Het telt niet mee voor het percentage en blokkeert inleveren niet.</small></span></label>';
+  const y=await modalBox(nieuw?'Standaardfeedback toevoegen':'Standaardfeedback bewerken','',body,'Opslaan','Annuleren',()=>{const t=$('#fbbTitel');t.focus()});if(!y)return;
+  const rij={stap:$('#fbbStap').value,titel:$('#fbbTitel').value.trim().slice(0,80),tekst:$('#fbbTekst').value.trim().slice(0,2000),gebied:$('#fbbGebied').value||null,als_controle:$('#fbbControle').checked,bijgewerkt:nowIso()};
+  if(!rij.titel||!rij.tekst){toast('Vul een titel en een tekst in.',true);return}
+  const q=nieuw?APP.sb.from('feedback_blokken').insert(Object.assign(rij,{aangemaakt_door:APP.uid})):APP.sb.from('feedback_blokken').update(rij).eq('id',b.id);
+  const {error}=await q;if(error){toast(d23Mist(error)?D23_MELDING:foutTekst(error,'Opslaan'),true);return}toast(nieuw?'Standaardfeedback bewaard':'Opgeslagen');await fbbLaad(true);if(APP.mode==='dash'&&APP.dashView==='feedback')renderFbBib();else if(APP.mode==='edit')renderPanel()}
+async function renderFbBib(){const el=$('#dash');let h='<div class="dash-in fbbib"><div class="row" style="justify-content:space-between;align-items:flex-end"><div><div class="eyebrow">Hulpmiddelen</div><h1 class="pagetitle">Feedbackbibliotheek</h1></div>'+(APP.d23===false?'':'<button type="button" class="btn primary" data-fbbact="nieuw">+ Standaardfeedback toevoegen</button>')+'</div>';
+  if(APP.d23===false){el.innerHTML=h+'<section class="lsec"><p>'+D23_MELDING+'</p></section></div>';return}
+  if(APP.fbb==null){el.innerHTML=h+'<p class="note">Laden…</p></div>';await fbbLaad();if(APP.fbb!=null&&APP.dashView==='feedback'&&APP.mode==='dash')renderFbBib();return}
+  if(!APP.fbbGebruik){APP.fbbGebruik=[];APP.sb.from('feedback_blok_gebruik').select('blok_id,ronde,op').then(({data})=>{APP.fbbGebruik=data||[];if(APP.dashView==='feedback'&&APP.mode==='dash')renderFbBib()})}
+  const bs=APP.fbb||[];const per={};(APP.fbbGebruik||[]).forEach(g=>{const x=per[g.blok_id]=per[g.blok_id]||{n:0,r:{}};x.n++;x.r[g.ronde]=(x.r[g.ronde]||0)+1});
+  h+='<p class="note">Kies bij het geven van feedback een standaardtekst uit de keuzelijst onder het feedbackveld, en pas hem daarna aan. Zo zie je ook welke feedback vaak terugkomt. Zet een blok op <b>Aandachtspunt</b> om kandidaten er bij die stap zelf op te wijzen.</p>';
+  const top=bs.filter(b=>(per[b.id]||{}).n).sort((a,b)=>per[b.id].n-per[a.id].n).slice(0,8);
+  if(top.length)h+='<section class="lsec"><div class="lsec-h"><h2>Komt het vaakst terug</h2></div><ol class="fbbtop">'+top.map(b=>{const x=per[b.id];return'<li><b>'+esc(b.titel)+'</b> <span class="note">'+esc((STEPS.find(s=>s.id===b.stap)||{}).t||b.stap)+' · '+x.n+'× gebruikt'+(Object.keys(x.r).length?' ('+Object.keys(x.r).sort().map(k=>(+k?'na inlevering '+k:'voor de eerste inlevering')+': '+x.r[k]).join(', ')+')':'')+'</span>'+(b.als_controle?' <span class="pill ok">Aandachtspunt</span>':'')+'</li>'}).join('')+'</ol></section>';
+  STEPS.filter(s=>s.id!=='controle').forEach(s=>{const lijst=bs.filter(b=>b.stap===s.id);
+    h+='<section class="lsec"><div class="lsec-h"><h2>'+esc(s.t)+'</h2><span class="note">'+lijst.length+'</span></div>'+(lijst.length?'<div class="tbl-wrap"><table class="tbl dtbl"><thead><tr><th>Titel</th><th>Tekst</th><th>Vaargebied</th><th>Gebruikt</th><th></th></tr></thead><tbody>'+lijst.map(b=>'<tr'+(b.actief?'':' class="dim"')+'><td><b>'+esc(b.titel)+'</b>'+(b.als_controle?' <span class="pill ok">Aandachtspunt</span>':'')+(b.actief?'':' <span class="pill unk">Uit</span>')+'</td><td data-l="Tekst" class="c-wide"><small>'+esc(kort(b.tekst))+'</small></td><td data-l="Vaargebied">'+esc(b.gebied?(STAD_NAAM[b.gebied]||b.gebied):'Alle')+'</td><td data-l="Gebruikt" class="num">'+((per[b.id]||{}).n||b.gebruikt||0)+'×</td><td class="c-act"><div class="acts"><button type="button" class="btn sm" data-fbbact="edit" data-id="'+esc(b.id)+'">Bewerken</button><button type="button" class="btn sm" data-fbbact="actief" data-id="'+esc(b.id)+'">'+(b.actief?'Uitzetten':'Aanzetten')+'</button><button type="button" class="btn sm danger" data-fbbact="weg" data-id="'+esc(b.id)+'">Verwijderen</button></div></td></tr>').join('')+'</tbody></table></div>':'<p class="note">Nog geen standaardfeedback voor deze stap.</p>')+'</section>'});
+  el.innerHTML=h+'</div>'}
+$('#dash').addEventListener('click',async e=>{const b=e.target.closest('[data-fbbact]');if(!b||APP.dashView!=='feedback'||!APP.isStaff)return;const a=b.dataset.fbbact,x=(APP.fbb||[]).find(y=>y.id===b.dataset.id);
+  if(a==='nieuw')return fbbBewerk({stap:'route',tekst:'',titel:'',gebied:null,als_controle:false,actief:true});if(!x)return;
+  if(a==='edit')return fbbBewerk(x);
+  if(a==='actief'){const {error}=await APP.sb.from('feedback_blokken').update({actief:!x.actief,bijgewerkt:nowIso()}).eq('id',x.id);if(error){toast(foutTekst(error,'Opslaan'),true);return}await fbbLaad(true);renderFbBib();return}
+  if(a==='weg'){const y=await confirmBox('Standaardfeedback verwijderen?','“'+x.titel+'” verdwijnt uit de bibliotheek, samen met de telling van hoe vaak hij is gebruikt. Feedback die al aan kandidaten is gegeven blijft staan. Wil je de telling bewaren? Zet hem dan uit in plaats van verwijderen.','Verwijderen');if(!y)return;
+    const {error}=await APP.sb.from('feedback_blokken').delete().eq('id',x.id);if(error){toast(foutTekst(error,'Verwijderen'),true);return}toast('Verwijderd');APP.fbbGebruik=null;await fbbLaad(true);renderFbBib()}});
+/* kandidaat: veelgemaakte punten bij een stap (alleen blokken die als aandachtspunt aanstaan) */
+function fbbAandacht(stap){if(APP.role!=='kandidaat'||!APP.fbb)return'';const bs=(stap==='controle'?(APP.fbb||[]).filter(b=>b.actief&&b.als_controle&&(!b.gebied||b.gebied===CITY.id)):fbbVoor(stap,CITY.id).filter(b=>b.als_controle));if(!bs.length)return'';
+  return'<section class="fbbhint"><b>Let op: hier gaat het vaak mis</b><ul>'+bs.map(b=>'<li>'+(stap==='controle'?'<span class="note">'+esc((STEPS.find(s=>s.id===b.stap)||{}).t||'')+':</span> ':'')+'<b>'+esc(b.titel)+'</b> '+esc(b.tekst)+'</li>').join('')+'</ul></section>'}
+
+/* ---------- 3. overzicht: statusvlakjes per stap ---------- */
+const STAP_KORT={kandidaat:'Gegevens',route:'Route',bruggen:'Bruggen',aandacht:'Aandachtspunten',borden:'Verkeerstekens',manoeuvres:'Manoeuvres',marifoon:'Marifoon',teksten:'Teksten',veiligheid:'Veiligheid',milieu:'Milieu'};
+function stapVlakken(r){const s=r.cas&&r.cas.stap_status;if(!s)return'';const t={done:'af',part:'deels',todo:'leeg'};
+  return'<div class="stapvl" role="img" aria-label="'+esc(STEPS.filter(x=>x.id!=='controle').map(x=>(STAP_KORT[x.id]||x.t)+': '+(t[s[x.id]]||'onbekend')).join(', '))+'">'+STEPS.filter(x=>x.id!=='controle').map(x=>'<span class="sv '+(s[x.id]||'todo')+'" title="'+esc((STAP_KORT[x.id]||x.t)+': '+(t[s[x.id]]||'onbekend'))+'"></span>').join('')+'</div>'}
+function versiePill(r){const v=versieInfo(r);return(v.inleveringen?'<span class="pill unk" title="Aantal keer ingeleverd">Versie '+v.inleveringen+'</span>':'')+(v.klaarVoorControle?'<span class="pill acc">Klaar voor controle</span>':'')}
+/* filters boven de lijst */
+const EXAM_BINNEN=[['','Alle examendatums'],['7','Examen binnen 7 dagen'],['14','Examen binnen 14 dagen'],['30','Examen binnen 30 dagen'],['geen','Nog geen examendatum']];
+const STATUS_FILTER=[['','Alle statussen'],['uitgenodigd','Nog niet gestart'],['bezig','Bezig'],['ingeleverd','Ingeleverd'],['controle','Klaar voor controle']];
+function dashFilters(map){const gs=(APP.groepen||[]).filter(g=>map==='alle'||g.stad===map);
+  return'<div class="dfilters"><label class="sr" for="dfStatus">Status</label><select id="dfStatus" data-dsel="dashStatus">'+STATUS_FILTER.map(o=>'<option value="'+o[0]+'"'+((APP.dashStatus||'')===o[0]?' selected':'')+'>'+o[1]+'</option>').join('')+'</select>'+
+    '<label class="sr" for="dfGroep">Groep</label><select id="dfGroep" data-dsel="dashGroep"><option value="">Alle groepen</option><option value="geen"'+(APP.dashGroep==='geen'?' selected':'')+'>Zonder groep</option>'+gs.map(g=>'<option value="'+esc(g.id)+'"'+(APP.dashGroep===g.id?' selected':'')+'>'+esc(g.naam)+'</option>').join('')+'</select>'+
+    (trajectZichtbaar()?'<label class="sr" for="dfExam">Examen</label><select id="dfExam" data-dsel="dashExam">'+EXAM_BINNEN.map(o=>'<option value="'+o[0]+'"'+((APP.dashExam||'')===o[0]?' selected':'')+'>'+o[1]+'</option>').join('')+'</select>':'')+
+    ((APP.dashStatus||APP.dashGroep||APP.dashExam)?'<button type="button" class="linkbtn" data-dsel-wis>Filters wissen</button>':'')+'</div>'}
+function dashFilterToe(list){const st=APP.dashStatus||'',gr=APP.dashGroep||'',ex=APP.dashExam||'';
+  return list.filter(r=>{if(st==='controle'){if(!versieInfo(r).klaarVoorControle)return false}else if(st&&r.status!==st)return false;
+    if(gr==='geen'&&r.groep_id)return false;if(gr&&gr!=='geen'&&r.groep_id!==gr)return false;
+    if(ex){const t=traject(r);if(ex==='geen')return!t.exam;if(!t.exam)return false;const d=dDiff(t.exam);if(d<0||d>+ex)return false}return true})}
+$('#dash').addEventListener('change',e=>{const s=e.target.closest&&e.target.closest('[data-dsel]');if(!s)return;APP[s.dataset.dsel]=s.value;renderDash()});
+$('#dash').addEventListener('click',e=>{if(!e.target.closest('[data-dsel-wis]'))return;APP.dashStatus='';APP.dashGroep='';APP.dashExam='';renderDash()});
+
+/* ---------- 7. vrijstellingschecklist met werkvorm ---------- */
+const WERKVORMEN=[['flagship','In loondienst bij Flagship'],['extern','In loondienst bij een andere werkgever'],['zzp','Zzp'],['eigen','Eigen bedrijf'],['vrijwilliger','Vrijwilliger']];
+const werkvormNaam=k=>(WERKVORMEN.find(w=>w[0]===k)||[,''])[1];
+const ALLE_VORMEN=WERKVORMEN.map(w=>w[0]);
+/* veld: bestaand datumveld in leden; anders staat de datum in leden.vrij_stappen[k]. wie: wie de stap afvinkt */
+const VRIJ_STAPPEN=[
+  {k:'formulieren',n:'Formulieren van Flagship',vorm:['flagship'],wie:'flagship',veld:'vrij_verstuurd_op',t:'Flagship mailt je het vaartijdenformulier en de werkgeversverklaring.'},
+  {k:'werkgever',n:'Formulieren van je werkgever',vorm:['extern'],wie:'kandidaat',t:'Laat je werkgever het vaartijdenformulier en de werkgeversverklaring invullen en ondertekenen.'},
+  {k:'bewijs_zzp',n:'Bewijs zzp',vorm:['zzp'],wie:'kandidaat',t:'Verzamel je bewijs: een verklaring van opdracht van je opdrachtgever(s) en je facturen.'},
+  {k:'bewijs_eigen',n:'Bewijs eigen bedrijf',vorm:['eigen'],wie:'kandidaat',t:'Verzamel je bewijs: contracten of je ticketregistratie, een uittreksel van de KvK van maximaal 3 maanden oud en, als je die hebt, de vergunning van de gemeente.'},
+  {k:'bewijs_vrijwilliger',n:'Bewijs vrijwilliger',vorm:['vrijwilliger'],wie:'kandidaat',t:'Verzamel je bewijs: een verklaring van de organisatie waarvoor je als vrijwilliger vaart, met je vaardagen.'},
+  {k:'sab_aangevraagd',n:'Aanvragen in de SAB-webshop',vorm:ALLE_VORMEN,wie:'kandidaat',t:w=>'Vraag in de webshop van het SAB je vaartijdverklaring aan: <b>Vaartijdenverklaring</b> → <b>Aanvraagverklaring vaartijd open rondvaartboot</b> → kies <b>'+(w==='zzp'||w==='eigen'?'zzp':w==='vrijwilliger'?'de optie die bij jou past':'loondienst')+'</b>. Voeg je formulieren of bewijs toe.'},
+  {k:'sab_ontvangen',n:'SAB-verklaring ontvangen',vorm:ALLE_VORMEN,wie:'kandidaat',t:'Je SAB-vaartijdverklaring is binnen. Hij wordt thuisbezorgd; dat duurt meestal ongeveer 2 weken.'},
+  {k:'cbr_aangevraagd',n:'Vrijstelling aanvragen bij het CBR',vorm:ALLE_VORMEN,wie:'kandidaat',veld:'vrij_geupload_op',t:'Vul op cbr.nl het <a href="https://www.cbr.nl/nl/service/nl/formulier/aanvraagformulier-vrijstelling-praktijktoetsen-1-en-2-schipper-open-rondvaartboot-beperkt-vaargebied" target="_blank" rel="noopener">aanvraagformulier vrijstelling praktijktoetsen 1 en 2</a> in en stuur het met je SAB-vaartijdverklaring naar het CBR.'},
+  {k:'cbr_bevestiging',n:'CBR-bevestiging uploaden',vorm:ALLE_VORMEN,wie:'kandidaat',veld:'vrij_geregistreerd_op',t:'Het CBR mailt je het besluit. Dat duurt maximaal 6 weken. Upload de bevestiging hier: de pdf, of de mail als pdf of schermafbeelding.'}];
+const vrijKolommen=r=>!!r&&Object.prototype.hasOwnProperty.call(r,'werkvorm');
+const vrijStappenVoor=w=>VRIJ_STAPPEN.filter(s=>s.vorm.includes(w||'flagship'));
+const vrijDatum=(r,s)=>s.veld?dParse(r[s.veld]):dParse(((r.vrij_stappen||{})[s.k])||null);
+/* een stap van de kandidaat telt ook als gedaan als een latere stap al is afgerond (bijvoorbeeld de CBR-aanvraag) */
+function vrijGedaan(r,s){if(vrijDatum(r,s))return true;if(s.wie==='flagship')return false;const ss=vrijStappenVoor(r.werkvorm);const i=ss.indexOf(s);return ss.slice(i+1).some(x=>x.veld&&x.wie!=='flagship'&&vrijDatum(r,x))}
+/* huidige stap en sinds wanneer die openstaat (voor het overzicht en de herinneringen) */
+function vrijStand(r){const ss=vrijStappenVoor(r.werkvorm);let vorige=null;for(const s of ss){if(!vrijGedaan(r,s))return{stap:s,sinds:vorige,klaar:false};vorige=vrijDatum(r,s)||vorige}return{stap:null,sinds:vorige,klaar:true}}
+const VRIJ_TRAAG={sab_ontvangen:10};/* na zoveel dagen openstaan een waarschuwing (SAB duurt ongeveer 2 weken) */
+function vrijLinks(k){const v=((APP.inst||{}).vrijstelling||{})[k]||{};const a=[];if(/^https:\/\//.test(v.video||''))a.push('<a href="'+esc(v.video)+'" target="_blank" rel="noopener">Bekijk het filmpje</a>');if(/^https:\/\//.test(v.voorbeeld||''))a.push('<a href="'+esc(v.voorbeeld)+'" target="_blank" rel="noopener">Zo ziet het eruit</a>');return a.length?'<span class="vrlinks">'+a.join(' · ')+'</span>':''}
+/* de checklist in "Jouw traject" van de kandidaat */
+function vrijChecklist(r,pv){const w=r.werkvorm||null;const kies=!pv&&vrijKolommen(r);
+  const s=(ok,txt,datum,btn)=>'<li class="'+(ok?'ok':'')+'"><span aria-hidden="true">'+(ok?'✓':'○')+'</span><span>'+txt+(datum?' <small>'+esc(datum)+'</small>':'')+'</span>'+(btn||'')+'</li>';
+  let h=kies||pv?'<div class="field vrwv"><label for="vrWerkvorm">Hoe vaar je je vaardagen?</label><select id="vrWerkvorm" data-vrwv'+(pv?' disabled':'')+'><option value="">Kies je werkvorm…</option>'+WERKVORMEN.map(x=>'<option value="'+x[0]+'"'+(x[0]===w?' selected':'')+'>'+esc(x[1])+'</option>').join('')+'</select><small class="note">De stappen hieronder passen zich aan je werkvorm aan.</small></div>':'';
+  const up=dParse(r.vrij_geupload_op),reg=dParse(r.vrij_geregistreerd_op);
+  h+='<ol class="tj-stappen">'+vrijStappenVoor(w).map(st=>{const d=vrijDatum(r,st),ok=vrijGedaan(r,st);const tekst=(typeof st.t==='function'?st.t(w):st.t)+vrijLinks(st.k);let btn='';
+    if(st.k==='cbr_bevestiging')btn=cbrKnop(!!reg,!!up);
+    else if(st.k==='cbr_aangevraagd')btn=reg?'':up?'<button type="button" class="linkbtn" data-lact="tj" data-stap="geupload" data-aan="0">Ongedaan maken</button>':'<button type="button" class="btn sm" data-lact="tj" data-stap="geupload" data-aan="1">Ik heb hem aangevraagd</button>';
+    else if(st.wie==='kandidaat'&&(kies||pv))btn=d?'<button type="button" class="linkbtn" data-vrst="'+st.k+'" data-aan="0">Ongedaan maken</button>':'<button type="button" class="btn sm" data-vrst="'+st.k+'" data-aan="1">Gedaan</button>';
+    const datum=d?(st.wie==='flagship'?'verstuurd op ':'gedaan op ')+dFmt(d):st.wie==='flagship'?'nog niet verstuurd':'';
+    return s(ok,tekst,datum,ok&&!d?'':btn)}).join('')+'</ol>';return h}
+async function vrijZetten(werkvorm,stap,aan){if(isPreview()){const r=trajectVoorbeeld();if(werkvorm)r.werkvorm=werkvorm;if(stap){r.vrij_stappen=Object.assign({},r.vrij_stappen||{});if(aan)r.vrij_stappen[stap]=dIso(dToday());else delete r.vrij_stappen[stap]}renderLeer();return}
+  const {data,error}=await APP.sb.rpc('vrijstelling_zetten',{p_werkvorm:werkvorm||null,p_stap:stap||null,p_aan:!!aan});if(error){toast(d23Mist(error)?'Opslaan lukt nog niet. Vraag Flagship Academy om de database bij te werken.':foutTekst(error,'Opslaan'),true);return}
+  const row=Array.isArray(data)?data[0]:data;if(row)Object.assign(APP.lid,row);toast(werkvorm?'Werkvorm opgeslagen':aan?'Opgeslagen. Je opleider ziet het direct.':'Teruggezet');renderLeer()}
+$('#leer').addEventListener('change',e=>{const s=e.target.closest&&e.target.closest('[data-vrwv]');if(s&&s.value)vrijZetten(s.value,null,null)});
+$('#leer').addEventListener('click',e=>{const b=e.target.closest('[data-vrst]');if(b)vrijZetten(null,b.dataset.vrst,b.dataset.aan==='1')});
+/* medewerker: werkvorm en stappen in "Traject en datums" */
+function vrijEditHtml(r){if(!vrijKolommen(r))return'';const w=r.werkvorm||'';
+  return'<div class="field"><label for="tjWerkvorm">Werkvorm</label><select id="tjWerkvorm"><option value="">Nog niet gekozen</option>'+WERKVORMEN.map(x=>'<option value="'+x[0]+'"'+(x[0]===w?' selected':'')+'>'+esc(x[1])+'</option>').join('')+'</select></div>'+
+    '<div id="tjVrijExtra">'+VRIJ_STAPPEN.filter(s=>!s.veld).map(s=>{const d=((r.vrij_stappen||{})[s.k])||'';return'<div class="tjstap" data-vrk="'+s.k+'" data-vorm="'+s.vorm.join(' ')+'"><label class="kopt"><input type="checkbox" id="tjVS_'+s.k+'c"'+(d?' checked':'')+'> <span>Kandidaat: '+(typeof s.t==='function'?s.t(w||'flagship').replace(/<[^>]+>/g,''):s.t)+'</span></label><input type="date" id="tjVS_'+s.k+'" value="'+esc(d)+'" aria-label="Datum"></div>'}).join('')+'</div>'}
+function vrijEditLees(r){if(!vrijKolommen(r)||!$('#tjWerkvorm'))return null;const st=Object.assign({},r.vrij_stappen||{});VRIJ_STAPPEN.filter(s=>!s.veld).forEach(s=>{const el=$('#tjVS_'+s.k);if(!el)return;if(el.value)st[s.k]=el.value;else delete st[s.k]});return{werkvorm:$('#tjWerkvorm').value||null,vrij_stappen:st}}
+function vrijEditKoppel(){const sel=$('#tjWerkvorm');if(!sel)return;const upd=()=>{const w=sel.value||'flagship';$$('#tjVrijExtra .tjstap').forEach(x=>{x.hidden=!x.dataset.vorm.split(' ').includes(w)})};sel.addEventListener('change',upd);upd();
+  $$('#tjVrijExtra .tjstap').forEach(s=>{const c=s.querySelector('input[type=checkbox]'),d=s.querySelector('input[type=date]');c.addEventListener('change',()=>{if(c.checked&&!d.value)d.value=dIso(dToday());if(!c.checked)d.value=''});d.addEventListener('change',()=>{c.checked=!!d.value})})}
+/* Voortgang → Vrijstelling: wie staat waar */
+function vrijOverzicht(kand){const lijst=kand.filter(r=>r.vrij_nodig!==false);if(!lijst.some(vrijKolommen))return'<p class="note">'+D23_MELDING+'</p>';
+  const rij=r=>{const v=vrijStand(r);const open=v.sinds&&v.stap?dDiff(v.sinds)*-1:null;const traag=v.stap&&VRIJ_TRAAG[v.stap.k]&&open!=null&&open>=VRIJ_TRAAG[v.stap.k];
+    const stapTxt=v.klaar?'<span class="pill ok">Rond</span>':v.stap?esc(v.stap.n):'';
+    return'<tr><td class="c-person"><b>'+esc(r.naam)+'</b> <span class="pill stad '+esc(r.stad||'amsterdam')+'">'+esc(STAD_NAAM[r.stad||'amsterdam']||r.stad)+'</span></td><td data-l="Werkvorm">'+(r.werkvorm?esc(werkvormNaam(r.werkvorm)):'<span class="note">Nog niet gekozen</span>')+'</td><td data-l="Staat bij">'+stapTxt+(v.stap&&v.stap.wie==='flagship'?' <span class="pill acc">Actie Flagship</span>':'')+'</td><td data-l="Sinds" class="c-date">'+(open!=null?(open===0?'vandaag':open+' dag'+(open===1?'':'en'))+(traag?' <span class="pill warn">Lang open</span>':''):'–')+'</td><td class="c-act"><button type="button" class="btn sm" data-dact="traject" data-id="'+esc(r.id)+'">Bijwerken</button></td></tr>'};
+  const volgorde=r=>{const v=vrijStand(r);return v.klaar?999:vrijStappenVoor(r.werkvorm).indexOf(v.stap)};
+  return lijst.length?'<div class="tbl-wrap"><table class="tbl dtbl"><thead><tr><th>Kandidaat</th><th>Werkvorm</th><th>Staat bij</th><th>Open sinds</th><th></th></tr></thead><tbody>'+lijst.slice().sort((a,b)=>(volgorde(a)-volgorde(b))||a.naam.localeCompare(b.naam)).map(rij).join('')+'</tbody></table></div>':'<p class="note">Geen kandidaten met een vrijstelling.</p>'}
+
+/* Instellingen → Vrijstellingschecklist: filmpje en voorbeeld per stap */
+function vrijInstSectie(){const v=(APP.inst&&APP.inst.vrijstelling)||{};
+  return'<section class="lsec" id="instVrij"><div class="lsec-h"><h2>Vrijstellingschecklist</h2></div><p class="note">Zet per stap een link naar een kort filmpje (bijvoorbeeld een schermopname van de SAB-webshop of het CBR-formulier) of naar een voorbeeld van het ingevulde formulier. Kandidaten zien de link bij die stap. Alleen links die met https:// beginnen worden getoond.</p><form id="instVrijForm" class="instgrid">'+
+    VRIJ_STAPPEN.map(st=>{const x=v[st.k]||{};return'<div class="field"><label for="vr_'+st.k+'_video">'+esc(st.n)+': filmpje</label><input type="url" id="vr_'+st.k+'_video" name="'+st.k+'|video" value="'+esc(x.video||'')+'" placeholder="https://" maxlength="400"></div><div class="field"><label for="vr_'+st.k+'_voorbeeld">'+esc(st.n)+': voorbeeld</label><input type="url" id="vr_'+st.k+'_voorbeeld" name="'+st.k+'|voorbeeld" value="'+esc(x.voorbeeld||'')+'" placeholder="https://" maxlength="400"></div>'}).join('')+
+    '<div class="row instrow"><button type="submit" class="btn primary">Opslaan</button></div></form></section>'}
+$('#dash').addEventListener('submit',async e=>{if(e.target.id!=='instVrijForm'||!APP.isStaff)return;e.preventDefault();const w={};let fout=false;
+  new FormData(e.target).forEach((val,key)=>{const [k,veld]=key.split('|');const v=String(val||'').trim();if(!v)return;if(!/^https:\/\//.test(v)){fout=true;return}(w[k]=w[k]||{})[veld]=v.slice(0,400)});
+  if(fout){toast('Gebruik alleen links die met https:// beginnen.',true);return}if(await instSave('vrijstelling',w))toast('Opgeslagen');renderInstellingen()});
 /* ---------- change handling ---------- */
 function changed(o){o=o||{};if(o.route)drawRoute();CHECKS=checks();renderProgress();renderRail();if(o.items)drawItems();if(o.route)drawWps();if(o.panel)renderPanel();updateHint()}
 function setStep(id){if(state.ui.step!==id)navPush({k:'step',step:id,id:APP.target||null,role:APP.role});state.ui.step=id;state.ui.pending=null;map.closePopup();renderRail();renderPanel();drawWps();drawItems();updateHint();panel.scrollTop=0;if(APP.role==='local')saveLocal();if(window.matchMedia('(max-width:780px)').matches){const b=$('#steps .stp.on');if(b)b.scrollIntoView({inline:'center',block:'nearest'})}}
