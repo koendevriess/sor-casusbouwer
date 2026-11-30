@@ -17,7 +17,7 @@ function analyze(){const pts=R.pts,cum=R.cum;const found=[];const last=new Map()
   const ag=new Set(),viol=[];
   R.edges.forEach((e,i)=>{if(e.w<0)return;const nm=wayName(e.w)||'naamloos vaarwater';if(e.ag)ag.add(nm);const v=violation(e.w);if(v.length&&!viol.some(x=>x.nm===nm))viol.push({nm,v,s:cum[i],pos:pts[i],src:restrOf(e.w).src})});
   R.against=[...ag];R.viol=viol}
-function duration(){if(!R||!R.ok)return null;const v=Math.max(1,state.snelheid||6);const vaart=R.len/1000/v*60;const man=4*Math.max(0,state.manTijd==null?2:state.manTijd);return{vaart,man,total:vaart+man}}
+function duration(){if(!R||!R.ok)return null;const v=Math.max(1,state.snelheid||6);const vaart=R.len/1000/v*60;const man=MANS.length*Math.max(0,state.manTijd==null?2:state.manTijd);return{vaart,man,total:vaart+man}}
 function bridgeStatus(br){return{k:'ok',t:''}}
 function nearName(p){const sn=snap(p);return sn&&sn.d<80?wayName(sn.s.w):''}
 function sortByRoute(items,getPos){return items.map((it,idx)=>{const p=getPos(it);const rd=p?routeDist(p):{d:Infinity,s:Infinity};return{it,idx,s:rd.d<80?rd.s:1e9+idx}}).sort((a,b)=>a.s-b.s)}

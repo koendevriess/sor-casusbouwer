@@ -326,7 +326,32 @@ async def brughoogtes(pw):
         ok(v and v.get('peil') == -0.4, f'{pad}: kandidaat vult streefpeil in en het wordt bewaard', v)
         ok(not pg.fouten, f'{pad}: brughoogtes zonder JavaScript-fouten', pg.fouten[:2]); await b.close()
 
-SCENARIOS = [inlog_privacy, brughoogtes, kandidaat, geslaagd, staff, staff_zonder_022, staff_telefoon, ai, leermeester, paginas]
+async def manoeuvres(pw):
+    """'Achteruit door een brug' is geen verrichting meer: niet in de casus, de controle, de kaart of de PDF."""
+    me, t = staf_tabellen(); nep = Nep(me, t); b, ctx, pg = await open_pagina(pw, nep, '/amsterdam/')
+    await pg.click('#snav [data-top="hulp"]'); await pg.wait_for_timeout(400)
+    await pg.click('#dash [data-top="example-view"]'); await pg.wait_for_timeout(2500)
+    oud = await pg.evaluate("(()=>{const s=JSON.parse(JSON.stringify(window.__casus.state()));delete s.ui;s.isVoorbeeld=false;s.manoeuvres.achteruitBrug={pos:[-9,-280],tekst:'oude tekst'};return s})()")
+    await b.close()
+    k = lid('k1', 'Voorbeeld Kandidaat', 'kandidaat', uid=UID_K)
+    nep = Nep(k, {'leden': [k], 'casussen': [{'kandidaat_id': 'k1', 'casus': oud, 'voortgang': 50, 'rev': 'x', 'bijgewerkt': '2026-11-01T10:00:00Z'}], 'instellingen': [dict(x) for x in INST_UIT]})
+    b, ctx, pg = await open_pagina(pw, nep, '/amsterdam/')
+    await pg.evaluate("()=>{const b=[...document.querySelectorAll('#leer button,#leer a')].find(x=>/casus/i.test(x.textContent));if(b)b.click()}"); await pg.wait_for_timeout(2500)
+    await pg.evaluate("()=>{const b=document.querySelector('#steps [data-step=\"manoeuvres\"]');if(b)b.click()}"); await pg.wait_for_timeout(600)
+    p = await pg.inner_text('#panel')
+    ok('Achteruit door een brug' not in p and 'Keren op nauw vaarwater' in p and 'Vijf scheepslengtes' in p and 'drie bijzondere manoeuvres' in p, 'manoeuvres: drie verrichtingen, zonder achteruit door een brug', p[:300])
+    chk = await pg.evaluate("window.__casus.checks().map(c=>c.t||c.label||'')")
+    ok(not any('Achteruit door een brug' in c for c in chk), 'controle: geen punt meer voor achteruit door een brug', chk)
+    ok(await pg.locator('.lf-num.man', has_text='AB').count() == 0, 'kaart: geen markering AB uit een oude casus')
+    await pg.evaluate("()=>{const b=document.querySelector('#steps [data-step=\"controle\"]');if(b)b.click()}"); await pg.wait_for_timeout(600)
+    async with pg.expect_download(timeout=90000) as dl: await pg.evaluate("()=>document.querySelector('[data-act=\"pdf\"]').click()")
+    d = await dl.value; pad = await d.path()
+    import pypdfium2 as P
+    tekst = ' '.join(P.PdfDocument(pad)[i].get_textpage().get_text_range() for i in range(len(P.PdfDocument(pad))))
+    ok('Achteruit door een brug' not in tekst and 'oude tekst' not in tekst and 'Keren op nauw vaarwater' in tekst, 'PDF: geen achteruit door een brug')
+    ok(not pg.fouten, 'manoeuvres: geen JavaScript-fouten', pg.fouten[:2]); await b.close()
+
+SCENARIOS = [inlog_privacy, brughoogtes, manoeuvres, kandidaat, geslaagd, staff, staff_zonder_022, staff_telefoon, ai, leermeester, paginas]
 
 async def main():
     kies = sys.argv[1:]

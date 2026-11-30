@@ -37,7 +37,7 @@ const STAPPEN: Record<string, { t: string; eis: string }> = {
   bruggen: { t: "Bruggen", eis: "Alle doorvaarthoogtes ingevuld, geen te lage bruggen, krappe bruggen benoemd met wat de schipper daar doet." },
   aandacht: { t: "Aandachtspunten", eis: "Alle categorieën aandachtspunten zijn beschreven, concreet per plek op de route: wat is het risico en wat doet de schipper." },
   borden: { t: "Verkeerstekens", eis: "Verkeerstekens op de route met de juiste betekenis, de plek en wat de schipper ermee doet." },
-  manoeuvres: { t: "Manoeuvres", eis: "De vier bijzondere manoeuvres zijn op de route geplaatst en stap voor stap beschreven (roer, motor, uitkijk, communicatie)." },
+  manoeuvres: { t: "Manoeuvres", eis: "De drie bijzondere manoeuvres (keren op nauw vaarwater, aanmeren, vijf scheepslengtes achteruit) zijn op de route geplaatst en stap voor stap beschreven (roer, motor, uitkijk, communicatie)." },
   marifoon: { t: "Marifoon", eis: "Elk meldpunt heeft een correcte melding (eigen bootnaam, de gracht waar je vaart, 'kruist', de gracht die je oversteekt) en de bijbehorende manoeuvre." },
   teksten: { t: "Teksten voor gasten", eis: "Welkomstwoord in het Nederlands en Engels (met veiligheidsinstructie), 2 à 3 bezienswaardigheden en een slotwoord; duidelijk en gastvrij." },
   veiligheid: { t: "Veiligheid", eis: "Reddingsvesten (aantal en plaats), reddingsboeien, het juiste pictogram voor de verbanddoos, type brandblusser en de juiste werking." },
