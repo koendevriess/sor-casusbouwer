@@ -285,6 +285,11 @@ input[type=checkbox],input[type=radio]{accent-color:var(--accent);width:17px;hei
 .modal-card h2{margin:0 0 8px;font-size:21px}
 .modal-card p{margin:0 0 16px;color:var(--ink-2)}
 .modal-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+/* lange inhoud: de kaart past altijd op het scherm, de inhoud scrolt en de knoppen blijven zichtbaar */
+.modal-card{max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);display:flex;flex-direction:column}
+.modal-card>h2,.modal-card>p,.modal-card>.modal-actions{flex:none}
+#modalBody{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.modal-card>.modal-actions{padding-top:12px}
 .toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:3100;background:var(--ink);color:var(--panel);padding:10px 16px;border-radius:12px;font-size:14px;font-weight:700;box-shadow:var(--shadow);max-width:calc(100% - 32px)}
 .toast.err{background:var(--err);color:#fff}
 @media (max-width:1200px){
